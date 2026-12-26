@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ULTRAMAN DYNA — 戴拿奥特曼 3D 体感决战</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <div id="canvas-container"></div>
+  <div id="floating-layer" class="floating-layer"></div>
+  <video id="webcam-video" playsinline muted class="hidden"></video>
+
+  <!-- Battle HUD -->
+  <div id="hud" class="hud hidden">
+    <div class="hud-top">
+      <!-- Ultraman Status -->
+      <div class="fighter-panel fighter-left">
+        <div class="fighter-header">
+          <div class="color-timer-badge" id="color-timer" title="彩色计时器">
+            <span class="color-timer-core"></span>
+          </div>
+          <div class="fighter-title">
+            <span class="fighter-tag">FLASH TYPE · 闪亮型</span>
+            <h2 class="fighter-name">ULTRAMAN DYNA <small>戴拿奥特曼</small></h2>
+          </div>
+          <div class="hp-readout" id="ultra-hp-text">3000 / 3000</div>
+        </div>
+        <div class="bar-track hp-track">
+          <div class="bar-fill ultra-hp-fill" id="ultra-hp-bar"></div>
+          <div class="bar-ghost" id="ultra-hp-ghost"></div>
+        </div>
+        <div class="energy-row">
+          <span class="energy-label">SOLGENT 索尔捷特能量</span>
+          <span class="energy-pct" id="ultra-energy-text">100%</span>
+        </div>
+        <div class="bar-track energy-track">
+          <div class="bar-fill energy-fill" id="ultra-energy-bar"></div>
+          <div class="energy-threshold" title="发射最低能量 15%"></div>
+        </div>
+        <div class="status-pills">
+          <span class="pill" id="pill-beam-ready">光线就绪</span>
+          <span class="pill pill-combo hidden" id="pill-combo">0 HIT</span>
+        </div>
+      </div>
+
+      <!-- Center Match Info -->
+      <div class="match-center">
+        <div class="match-timer" id="match-timer">00:00</div>
+        <div class="alert-banner hidden" id="alert-banner">WARNING</div>
+      </div>
+
+      <!-- Kaiju Status -->
+      <div class="fighter-panel fighter-right">
+        <div class="fighter-header">
+          <div class="hp-readout" id="kaiju-hp-text">4200 / 4200</div>
+          <div class="fighter-title align-right">
+            <span class="fighter-tag tag-kaiju" id="kaiju-phase-tag">古代怪兽 · 狂暴警戒</span>
+            <h2 class="fighter-name"><small>熔岩巨兽</small> VULCAN-GOMORA</h2>
+          </div>
+        </div>
+        <div class="bar-track hp-track">
+          <div class="bar-fill kaiju-hp-fill" id="kaiju-hp-bar"></div>
+          <div class="bar-ghost" id="kaiju-hp-ghost"></div>
+        </div>
+        <div class="kaiju-telegraph" id="kaiju-telegraph">目标锁定中 · 保持机动</div>
+      </div>
+    </div>
+
+    <!-- Bottom Controls & Motion Visor -->
+    <div class="hud-bottom">
+      <div class="controls-legend" id="controls-legend">
+        <span class="key-highlight">🙅 胸前十字 / L手势：发射索尔捷特光线</span>
+        <span>🥊 左右挥拳：格斗连击</span>
+        <span>🏃 身体左右倾：走位 / 快速侧倾闪避</span>
+        <span>🙌 双手高举：跳跃躲避震荡波</span>
+      </div>
+
+      <div class="hud-right-stack">
+        <!-- Live Webcam Upper-Body Skeleton Visor -->
+        <div class="motion-visor hidden" id="motion-visor">
+          <div class="visor-header">
+            <span class="visor-dot" id="visor-dot"></span>
+            <span class="visor-label" id="visor-gesture-label">等待识别上半身...</span>
+          </div>
+          <canvas id="pose-canvas" width="240" height="180"></canvas>
+          <div class="visor-footer">
+            <button id="btn-calibrate" class="mini-btn" type="button" title="重置中心站姿 (C)">🎯 校准姿态</button>
+            <button id="btn-toggle-cam" class="mini-btn" type="button">关闭体感</button>
+          </div>
+        </div>
+
+        <div class="hud-actions">
+          <button id="btn-enable-cam-hud" class="action-btn beam-btn" type="button">📷 开启体感摄像头</button>
+          <button id="btn-beam" class="action-btn beam-btn hidden" type="button">按住发射光线 (K)</button>
+          <button id="btn-punch" class="action-btn hidden" type="button">格斗 (J)</button>
+          <button id="btn-mute" class="icon-btn" type="button" title="音效开关">🔊 音效</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Start Screen -->
+  <div id="start-overlay" class="overlay">
+    <div class="overlay-card">
+      <div class="eyebrow">ULTRAMAN DYNA · WEBCAM MOTION CAPTURE · THREE.JS</div>
+      <h1 class="main-title">戴拿奥特曼 3D 体感决战</h1>
+      <p class="subtitle">
+        打开摄像头捕捉你的<strong>上半身动作</strong>，戴拿奥特曼将实时同步你的双臂姿态！摆出<strong>十字 / L 型手势</strong>即可发射索尔捷特光线。
+      </p>
+      <div class="briefing-grid">
+        <div class="brief-item brief-highlight">
+          <div class="brief-key">⚡ 发射索尔捷特光线</div>
+          <div class="brief-val">胸前摆出 <strong>L 型 / 十字</strong> 并 <strong>保持不动蓄力</strong></div>
+        </div>
+        <div class="brief-item">
+          <div class="brief-key">🥊 夸张重拳光波（回能 + 打火球）</div>
+          <div class="brief-val">大幅度 <strong>左右挥拳</strong> 击出能量拳波</div>
+        </div>
+        <div class="brief-item">
+          <div class="brief-key">🦘 原地跳跃躲避地震波</div>
+          <div class="brief-val"><strong>双手高举过头</strong> 或原地轻跳（无需移动走位）</div>
+        </div>
+        <div class="brief-item">
+          <div class="brief-key">✨ 怪兽体力恢复</div>
+          <div class="brief-val">怪兽会恢复体力，可以尽情多玩一会儿！</div>
+        </div>
+      </div>
+
+      <div class="start-actions">
+        <button id="btn-start-motion" class="primary-btn" type="button">📷 开启摄像头 · 体感出击</button>
+        <div class="secondary-row">
+          <button id="btn-start-keyboard" class="secondary-btn" type="button">改用键鼠模式</button>
+          <button id="btn-import-glb" class="secondary-btn" type="button" title="支持导入 Sketchfab / Blender 等高精度 .glb 模型">📦 导入 .glb 模型</button>
+        </div>
+        <input id="input-glb-file" type="file" accept=".glb,.gltf" class="hidden" />
+      </div>
+      <div class="cam-status-msg" id="cam-status-msg">支持直接把外部 .glb 3D 模型拖进窗口替换奥特曼（或放入 public/models/ultraman-dyna.glb）</div>
+    </div>
+  </div>
+
+  <!-- End Screen -->
+  <div id="end-overlay" class="overlay hidden">
+    <div class="overlay-card end-card">
+      <div class="eyebrow" id="end-eyebrow">MISSION COMPLETE</div>
+      <h1 class="main-title" id="end-title">怪兽已被击破！</h1>
+      <p class="subtitle" id="end-desc">城市重归和平，光之巨人完成使命。</p>
+      <div class="stats-row">
+        <div class="stat-box">
+          <span class="stat-label">战斗耗时</span>
+          <strong class="stat-val" id="stat-time">00:00</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">光线伤害</span>
+          <strong class="stat-val" id="stat-beam">0</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">最高连击</span>
+          <strong class="stat-val" id="stat-combo">0</strong>
+        </div>
+      </div>
+      <button id="btn-restart" class="primary-btn" type="button">再次迎战 (R)</button>
+      <div class="handsfree-restart hidden" id="handsfree-restart">
+        <div class="handsfree-label">🙌 或保持 <strong>双手高举</strong> 免手触再来一局</div>
+        <div class="handsfree-track">
+          <div class="handsfree-fill" id="handsfree-fill"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
