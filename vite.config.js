@@ -1,0 +1,7 @@
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+  // Relative base ensures the built static site works on root domains (Cloudflare/Vercel/EdgeOne)
+  // AND subpaths (GitHub Pages /ultraman-game/) without broken asset paths.
+  base: './',
+});

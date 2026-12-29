@@ -60,6 +60,8 @@ export class Ultraman {
     // Action states
     this.isFiringBeam = false;
     this.isShielding = false;
+    this.isTransforming = false;
+    this.transformProgress = 0;
     this.beamCharge = 0;
     this.beamOriginWorld = new THREE.Vector3();
     this.beamDirWorld = new THREE.Vector3(0, 0, 1);
@@ -93,12 +95,13 @@ export class Ultraman {
 
   async _tryAutoloadLocalGLB() {
     try {
-      const resp = await fetch('/models/ultraman-dyna.glb', { method: 'HEAD' });
+      const modelUrl = new URL('models/ultraman-dyna.glb', document.baseURI).href;
+      const resp = await fetch(modelUrl, { method: 'HEAD' });
       if (resp.ok) {
         const contentType = resp.headers.get('content-type') || '';
         // Vite returns index.html (text/html) for missing files in SPA fallback
         if (!contentType.includes('text/html')) {
-          await this.loadGLBFromUrl('/models/ultraman-dyna.glb');
+          await this.loadGLBFromUrl(modelUrl);
         }
       }
     } catch {
@@ -365,6 +368,39 @@ export class Ultraman {
     this.punchAuraLight = new THREE.PointLight(0xffd24d, 5, 14);
     this.punchAura.add(this.punchAuraLight);
     this.scene.add(this.punchAura);
+
+    // --- 9. Golden Light Pillar for Opening Dyna Transformation Ritual! ---
+    this.transformGroup = new THREE.Group();
+    this.transformGroup.visible = false;
+    const pillarCore = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.5, 2.2, 24, 24, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xffe478,
+        transparent: true,
+        opacity: 0.48,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    pillarCore.position.y = 12;
+    const pillarRing = new THREE.Mesh(
+      new THREE.TorusGeometry(2.6, 0.16, 8, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    pillarRing.rotation.x = Math.PI / 2;
+    const pillarLight = new THREE.PointLight(0xffdd66, 9, 28);
+    pillarLight.position.y = 5;
+    this.transformGroup.add(pillarCore, pillarRing, pillarLight);
+    this.transformRing = pillarRing;
+    this.transformCore = pillarCore;
+    this.group.add(this.transformGroup);
   }
 
   _buildDynaChestArmor(goldMat, silverMat, darkTrimMat) {
@@ -788,6 +824,9 @@ export class Ultraman {
     this.onGround = true;
     this.isFiringBeam = false;
     this.isShielding = false;
+    this.isTransforming = false;
+    this.transformProgress = 0;
+    this.transformGroup.visible = false;
     this.shieldGroup.visible = false;
     this.punchAura.visible = false;
     this.beamCharge = 0;
@@ -947,6 +986,20 @@ export class Ultraman {
       aimRigLimb(glb, 'rightLeg', -0.18, -0.97, -0.12, rate);
     }
 
+    // Priority 0: Iconic Opening Dyna Transformation Pose (right arm raised high to sky!)
+    if (this.isTransforming) {
+      rotateRigBone(glb, 'spine1', -0.08, 0, 0, rate);
+      rotateRigBone(glb, 'spine2', -0.06, 0, 0, rate);
+      rotateRigBone(glb, 'head', -0.18, 0, 0, rate);
+      // Right arm shoots straight up toward the sky (Flasher pose!)
+      aimRigLimb(glb, 'rightArm', -0.12, 0.96, 0.24, rate);
+      aimRigLimb(glb, 'rightForeArm', -0.06, 0.99, 0.12, rate);
+      // Left arm braced heroically across chest
+      aimRigLimb(glb, 'leftArm', 0.45, -0.58, 0.68, rate);
+      aimRigLimb(glb, 'leftForeArm', -0.2, 0.55, 0.81, rate);
+      return;
+    }
+
     // Priority 1: Iconic Movie-Accurate Solgent Beam / Ultra Barrier Cross-Arm L-Pose!
     if (this.isFiringBeam || this.isShielding) {
       rotateRigBone(glb, 'spine1', 0.08, -0.18, 0, rate);
@@ -1102,6 +1155,16 @@ export class Ultraman {
 
     this.dashAura.material.opacity =
       this.dashTimer > 0 ? 0.55 : Math.max(0, this.dashAura.material.opacity - dt * 4);
+
+    // Transformation golden pillar visual
+    this.transformGroup.visible = this.isTransforming;
+    if (this.isTransforming) {
+      const p = Math.max(0.15, this.transformProgress);
+      this.transformCore.scale.set(0.6 + p * 0.85, 1, 0.6 + p * 0.85);
+      this.transformCore.material.opacity = 0.22 + p * 0.52;
+      this.transformRing.position.y = ((time * 9) % 10) + 0.4;
+      this.transformRing.scale.setScalar(0.85 + p * 0.65);
+    }
 
     this.shieldGroup.visible = this.isShielding;
     if (this.isShielding) {

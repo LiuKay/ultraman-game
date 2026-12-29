@@ -103,6 +103,8 @@ export class UpperBodyPoseTracker {
     this.punchSuppressBeamTimer = 0;
 
     this.handsHighHoldTime = 0;
+    this.oneHandHighTime = 0; // For iconic opening transformation raise-hand ritual!
+    this.barrageMode = false;
     this.leftPunchCooldown = 0;
     this.rightPunchCooldown = 0;
     this.leftNeedsRetract = false;
@@ -117,10 +119,15 @@ export class UpperBodyPoseTracker {
       punchTriggered: null, // 'left' | 'right' | null
       jumpTriggered: false,
       handsRaisedProgress: 0, // 0..1 for hands-free restart
+      transformRaiseProgress: 0, // 0..1 raising right/either hand for Dyna transformation!
       gestureLabel: '等待识别上半身...',
       gestureAccent: 'idle', // idle | charge | beam | punch | jump
       avatarPose: null,
     };
+  }
+
+  setBarrageMode(enabled) {
+    this.barrageMode = Boolean(enabled);
   }
 
   async enable(onStatus) {
@@ -149,12 +156,15 @@ export class UpperBodyPoseTracker {
       await this.video.play();
 
       if (!this.landmarker) {
-        if (onStatus) onStatus('正在加载本地人体姿态识别模型...');
-        const vision = await FilesetResolver.forVisionTasks('/mediapipe/wasm');
+        if (onStatus) onStatus('正在加载 AI 姿态识别引擎（首次需几秒，后续秒开）...');
+        const wasmRoot = new URL('mediapipe/wasm', document.baseURI).href.replace(/\/$/, '');
+        const modelUrl = new URL('mediapipe/pose_landmarker_lite.task', document.baseURI).href;
+        const vision = await FilesetResolver.forVisionTasks(wasmRoot);
+        if (onStatus) onStatus('正在初始化人体骨骼模型...');
         try {
           this.landmarker = await PoseLandmarker.createFromOptions(vision, {
             baseOptions: {
-              modelAssetPath: '/mediapipe/pose_landmarker_lite.task',
+              modelAssetPath: modelUrl,
               delegate: 'GPU',
             },
             runningMode: 'VIDEO',
@@ -166,7 +176,7 @@ export class UpperBodyPoseTracker {
         } catch {
           this.landmarker = await PoseLandmarker.createFromOptions(vision, {
             baseOptions: {
-              modelAssetPath: '/mediapipe/pose_landmarker_lite.task',
+              modelAssetPath: modelUrl,
               delegate: 'CPU',
             },
             runningMode: 'VIDEO',
@@ -389,7 +399,17 @@ export class UpperBodyPoseTracker {
     const leftSpeedNorm = Math.hypot(snap.l.mx - prevSnap.l.mx, snap.l.my - prevSnap.l.my) / (recentDt * sw);
     const rightSpeedNorm = Math.hypot(snap.r.mx - prevSnap.r.mx, snap.r.my - prevSnap.r.my) / (recentDt * sw);
 
-    // --- 1. Jump & Hands-Free Restart Gesture (Both Hands Raised High OR Hop) ---
+    // --- 1. Transform Raise-Hand Ritual + Jump & Hands-Free Restart Gesture ---
+    const oneHandHigh =
+      (lw.my < nose.my - 0.1 * sw && lw.vis > 0.5) ||
+      (rw.my < nose.my - 0.1 * sw && rw.vis > 0.5);
+    if (oneHandHigh) {
+      this.oneHandHighTime += frameDt;
+    } else {
+      this.oneHandHighTime = Math.max(0, this.oneHandHighTime - frameDt * 2.2);
+    }
+    this.state.transformRaiseProgress = clamp(this.oneHandHighTime / 0.85, 0, 1);
+
     const handsHigh =
       lw.my < nose.my - 0.16 * sw &&
       rw.my < nose.my - 0.16 * sw &&
@@ -437,21 +457,28 @@ export class UpperBodyPoseTracker {
         const fwdDeltaM = cur.fwdM - old.fwdM;
         const fwdVelMps = fwdDeltaM / windowDt;
 
+        // Slightly snappier during barrage/boulder waves while STILL immune to stationary jitter!
+        const minDisp = this.barrageMode ? 0.34 : 0.44;
+        const minSpeed = this.barrageMode ? 1.45 : 1.85;
+        const minFwdDelta = this.barrageMode ? 0.11 : 0.14;
+
         // Condition A: Clear deliberate forward punch toward camera (smoothed 3D depth thrust!)
         const clearForwardPunch =
-          cur.fwdM > 0.28 &&
-          fwdDeltaM > 0.14 &&
-          fwdVelMps > 0.85;
+          cur.fwdM > 0.26 &&
+          fwdDeltaM > minFwdDelta &&
+          fwdVelMps > (this.barrageMode ? 0.72 : 0.85);
 
         // Condition B: Clear big energetic outward/cross arm swing!
         const clearBigSwing =
-          disp2DNorm > 0.44 &&
-          speedNorm > 1.85 &&
-          cur.ext > 0.92 &&
-          extDelta > 0.16;
+          disp2DNorm > minDisp &&
+          speedNorm > minSpeed &&
+          cur.ext > 0.86 &&
+          extDelta > 0.12;
 
         return clearForwardPunch || clearBigSwing;
       };
+
+      const punchCd = this.barrageMode ? 0.34 : 0.5;
 
       if (
         checkDeliberatePunch(
@@ -466,11 +493,11 @@ export class UpperBodyPoseTracker {
         )
       ) {
         this.state.punchTriggered = 'left';
-        this.leftPunchCooldown = 0.52;
-        this.leftNeedsRetract = true;
+        this.leftPunchCooldown = punchCd;
+        this.leftNeedsRetract = !this.barrageMode;
         this.punchSuppressBeamTimer = 0.55;
         this.beamHoldTime = 0;
-        this._setBanner('🥊 左重拳光波！', 'punch', 0.48);
+        this._setBanner('🥊 左重拳光波！', 'punch', 0.42);
       } else if (
         checkDeliberatePunch(
           'r',
@@ -484,11 +511,11 @@ export class UpperBodyPoseTracker {
         )
       ) {
         this.state.punchTriggered = 'right';
-        this.rightPunchCooldown = 0.52;
-        this.rightNeedsRetract = true;
+        this.rightPunchCooldown = punchCd;
+        this.rightNeedsRetract = !this.barrageMode;
         this.punchSuppressBeamTimer = 0.55;
         this.beamHoldTime = 0;
-        this._setBanner('🥊 右重拳光波！', 'punch', 0.48);
+        this._setBanner('🥊 右重拳光波！', 'punch', 0.42);
       }
     }
 
@@ -644,6 +671,17 @@ export class UpperBodyPoseTracker {
   }
 
   _drawVisorOverlay() {
+    // Match canvas aspect ratio to live camera stream (handles portrait iPad/phone front cameras cleanly!)
+    if (this.video.videoWidth > 0 && this.video.videoHeight > 0) {
+      const isPortraitCam = this.video.videoHeight > this.video.videoWidth;
+      const targetW = isPortraitCam ? 168 : 240;
+      const targetH = isPortraitCam ? 224 : 180;
+      if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+        this.canvas.width = targetW;
+        this.canvas.height = targetH;
+      }
+    }
+
     const w = this.canvas.width;
     const h = this.canvas.height;
     const ctx = this.ctx;

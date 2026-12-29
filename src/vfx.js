@@ -9,11 +9,14 @@ export class VFXManager {
     this.explosions = [];
     this.punchWaves = [];
     this.healRings = [];
+    this.boulders = [];
 
-    // Shared geometries & materials to keep draw overhead light
-    this.sparkGeo = new THREE.BoxGeometry(0.22, 0.22, 0.22);
-    this.sphereGeo = new THREE.SphereGeometry(1, 12, 12);
+    // Shared geometries & materials
+    this.sparkGeo = new THREE.BoxGeometry(0.24, 0.24, 0.24);
+    this.sphereGeo = new THREE.SphereGeometry(1, 14, 12);
     this.ringGeo = new THREE.RingGeometry(0.75, 1.0, 40);
+    this.boulderGeo = new THREE.DodecahedronGeometry(1.55, 0);
+
     this.fireballCoreMat = new THREE.MeshBasicMaterial({ color: 0xfff0b3 });
     this.fireballOuterMat = new THREE.MeshBasicMaterial({
       color: 0xff4d12,
@@ -22,6 +25,135 @@ export class VFXManager {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
+    this.boulderMat = new THREE.MeshStandardMaterial({
+      color: 0x5c4c45,
+      emissive: 0xff4e14,
+      emissiveIntensity: 0.45,
+      roughness: 0.85,
+      metalness: 0.15,
+    });
+    this.reticleMat = new THREE.MeshBasicMaterial({
+      color: 0xffe048,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    this._buildBeamClashRig();
+  }
+
+  _buildBeamClashRig() {
+    // Kaiju counter-beam (fiery orange-red magma ray) + central clash orb!
+    this.clashGroup = new THREE.Group();
+    this.clashGroup.visible = false;
+
+    const kCoreGeo = new THREE.CylinderGeometry(0.26, 0.26, 1, 14, 1, true);
+    kCoreGeo.rotateX(Math.PI / 2);
+    kCoreGeo.translate(0, 0, 0.5);
+
+    this.kaijuBeamGroup = new THREE.Group();
+    this.kaijuBeamCore = new THREE.Mesh(
+      kCoreGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xfff3c4,
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const kSheathGeo = new THREE.CylinderGeometry(0.68, 0.52, 1, 16, 1, true);
+    kSheathGeo.rotateX(Math.PI / 2);
+    kSheathGeo.translate(0, 0, 0.5);
+    this.kaijuBeamSheath = new THREE.Mesh(
+      kSheathGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xff4e14,
+        transparent: true,
+        opacity: 0.68,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.kaijuBeamGroup.add(this.kaijuBeamCore);
+    this.kaijuBeamGroup.add(this.kaijuBeamSheath);
+    this.clashGroup.add(this.kaijuBeamGroup);
+
+    // Blazing central clash sphere where Ultraman's cyan beam meets Kaiju's magma beam!
+    this.clashOrbGroup = new THREE.Group();
+    this.clashOrbCore = new THREE.Mesh(
+      this.sphereGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.98,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.clashOrbOuter = new THREE.Mesh(
+      this.sphereGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0x56f0ff,
+        transparent: true,
+        opacity: 0.55,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.clashRingA = new THREE.Mesh(
+      new THREE.TorusGeometry(2.1, 0.16, 8, 28),
+      new THREE.MeshBasicMaterial({
+        color: 0x4df4ff,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.clashRingB = new THREE.Mesh(
+      new THREE.TorusGeometry(2.3, 0.16, 8, 28),
+      new THREE.MeshBasicMaterial({
+        color: 0xff7b28,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.clashLight = new THREE.PointLight(0xffffff, 10, 32);
+    this.clashOrbGroup.add(
+      this.clashOrbCore,
+      this.clashOrbOuter,
+      this.clashRingA,
+      this.clashRingB,
+      this.clashLight
+    );
+    this.clashGroup.add(this.clashOrbGroup);
+
+    this.scene.add(this.clashGroup);
+  }
+
+  updateBeamClash(active, kaijuMouthPos, clashPoint, time) {
+    this.clashGroup.visible = active;
+    if (!active) return;
+
+    const len = Math.max(0.5, kaijuMouthPos.distanceTo(clashPoint));
+    this.kaijuBeamGroup.position.copy(kaijuMouthPos);
+    this.kaijuBeamGroup.lookAt(clashPoint);
+    const pulse = 1 + Math.sin(time * 52) * 0.15;
+    this.kaijuBeamCore.scale.set(pulse, pulse, len);
+    this.kaijuBeamSheath.scale.set(1.1 + Math.cos(time * 38) * 0.16, 1.1 + Math.cos(time * 38) * 0.16, len);
+
+    this.clashOrbGroup.position.copy(clashPoint);
+    const orbScale = 1.45 + Math.sin(time * 42) * 0.25;
+    this.clashOrbCore.scale.setScalar(orbScale * 0.72);
+    this.clashOrbOuter.scale.setScalar(orbScale * 1.38);
+    this.clashRingA.rotation.set(time * 7, time * 5, 0);
+    this.clashRingB.rotation.set(-time * 6, 0, time * 8);
   }
 
   clear() {
@@ -31,12 +163,15 @@ export class VFXManager {
     for (const e of this.explosions) this.scene.remove(e.mesh);
     for (const pw of this.punchWaves) this.scene.remove(pw.group);
     for (const hr of this.healRings) this.scene.remove(hr.mesh);
+    for (const b of this.boulders) this.scene.remove(b.group);
     this.particles.length = 0;
     this.shockwaves.length = 0;
     this.fireballs.length = 0;
     this.explosions.length = 0;
     this.punchWaves.length = 0;
     this.healRings.length = 0;
+    this.boulders.length = 0;
+    this.clashGroup.visible = false;
   }
 
   spawnSparks(origin, colorHex, count = 14, speed = 16) {
@@ -50,12 +185,12 @@ export class VFXManager {
       });
       const mesh = new THREE.Mesh(this.sparkGeo, mat);
       mesh.position.copy(origin);
-      const scale = 0.6 + Math.random() * 1.1;
+      const scale = 0.65 + Math.random() * 1.15;
       mesh.scale.setScalar(scale);
 
       const vel = new THREE.Vector3(
         (Math.random() - 0.5) * 2,
-        Math.random() * 1.3 + 0.2,
+        Math.random() * 1.35 + 0.25,
         (Math.random() - 0.5) * 2
       )
         .normalize()
@@ -65,15 +200,14 @@ export class VFXManager {
       this.particles.push({
         mesh,
         vel,
-        life: 0.3 + Math.random() * 0.35,
-        maxLife: 0.65,
+        life: 0.32 + Math.random() * 0.36,
+        maxLife: 0.68,
         gravity: 22,
       });
     }
   }
 
   spawnExplosion(origin, scale = 2.6, colorHex = 0xff6a1a) {
-    // Expanding glowing fireball core
     const mat = new THREE.MeshBasicMaterial({
       color: colorHex,
       transparent: true,
@@ -92,7 +226,6 @@ export class VFXManager {
       maxLife: 0.52,
     });
 
-    // Secondary bright core flash
     const flashMat = new THREE.MeshBasicMaterial({
       color: 0xfff5d6,
       transparent: true,
@@ -114,7 +247,7 @@ export class VFXManager {
     this.spawnSparks(origin, colorHex, Math.round(scale * 7), 18 + scale * 3);
   }
 
-  spawnShockwave(origin, maxRadius = 22, speed = 22, colorHex = 0xff6a1a, hazardous = true) {
+  spawnShockwave(origin, maxRadius = 24, speed = 12, colorHex = 0xff6a1a, hazardous = true) {
     const mat = new THREE.MeshBasicMaterial({
       color: colorHex,
       side: THREE.DoubleSide,
@@ -125,7 +258,7 @@ export class VFXManager {
     });
     const mesh = new THREE.Mesh(this.ringGeo, mat);
     mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(origin.x, 0.25, origin.z);
+    mesh.position.set(origin.x, 0.28, origin.z);
     mesh.scale.setScalar(1.5);
     this.scene.add(mesh);
 
@@ -137,10 +270,11 @@ export class VFXManager {
       speed,
       hazardous,
       hitPlayer: false,
+      dodgedAwarded: false,
     });
   }
 
-  spawnFireball(origin, direction, speed = 26) {
+  spawnFireball(origin, direction, speed = 13) {
     const group = new THREE.Group();
     group.position.copy(origin);
 
@@ -165,8 +299,35 @@ export class VFXManager {
     });
   }
 
-  // Heroic flying Energy Punch Wave from Ultraman's exaggerated fist straight into the Kaiju!
-  spawnPunchWave(origin, targetPos, isBig = false, onHitKaiju = null) {
+  // Interactive Arcade Thrown Boulder / Debris Chunk (with bright spinning target reticle!)
+  spawnThrownBoulder(origin, targetPos, speed = 9.5) {
+    const group = new THREE.Group();
+    group.position.copy(origin);
+
+    const rock = new THREE.Mesh(this.boulderGeo, this.boulderMat);
+    rock.castShadow = true;
+    group.add(rock);
+
+    // Bright rotating golden target crosshair ring so kids instantly know to SMASH IT!
+    const reticle = new THREE.Mesh(new THREE.RingGeometry(1.95, 2.3, 28), this.reticleMat);
+    group.add(reticle);
+
+    const dir = new THREE.Vector3().subVectors(targetPos, origin).normalize();
+
+    this.scene.add(group);
+    this.boulders.push({
+      group,
+      rock,
+      reticle,
+      vel: dir.multiplyScalar(speed),
+      hp: 1, // Single energetic punch wave shatters it in spectacular style!
+      life: 4.5,
+      radius: 2.1,
+    });
+  }
+
+  // Heroic flying Energy Punch Wave / Ultra Slash from Ultraman's fist!
+  spawnPunchWave(origin, targetPos, isBig = false, onHitKaiju = null, onSmashBoulder = null) {
     const group = new THREE.Group();
     group.position.copy(origin);
 
@@ -175,11 +336,11 @@ export class VFXManager {
 
     const waveColor = isBig ? 0x38f2ff : 0xffdf5e;
     const outerRing = new THREE.Mesh(
-      new THREE.TorusGeometry(isBig ? 1.55 : 1.15, isBig ? 0.22 : 0.16, 10, 26),
+      new THREE.TorusGeometry(isBig ? 1.65 : 1.22, isBig ? 0.24 : 0.17, 10, 26),
       new THREE.MeshBasicMaterial({
         color: waveColor,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.94,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
@@ -191,22 +352,23 @@ export class VFXManager {
       new THREE.MeshBasicMaterial({
         color: 0xffffff,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.88,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    coreSphere.scale.set(isBig ? 1.0 : 0.72, isBig ? 1.0 : 0.72, isBig ? 1.8 : 1.3);
+    coreSphere.scale.set(isBig ? 1.05 : 0.74, isBig ? 1.05 : 0.74, isBig ? 1.9 : 1.35);
     group.add(coreSphere);
 
     this.scene.add(group);
     this.punchWaves.push({
       group,
-      vel: dir.multiplyScalar(38),
+      vel: dir.multiplyScalar(40),
       targetPos: targetPos.clone(),
       life: 0.9,
       isBig,
       onHitKaiju,
+      onSmashBoulder,
     });
   }
 
@@ -234,7 +396,9 @@ export class VFXManager {
     });
   }
 
-  update(dt, ultraman, onPlayerHitByHazard) {
+  update(dt, ultraman, callbacks = {}) {
+    const { onPlayerHitByHazard, onShockwaveDodged, onFireballSmashed } = callbacks;
+
     // Update particles
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
@@ -256,7 +420,7 @@ export class VFXManager {
       p.mesh.material.opacity = Math.max(0, p.life / p.maxLife);
     }
 
-    // Update explosion spheres
+    // Update explosions
     for (let i = this.explosions.length - 1; i >= 0; i--) {
       const e = this.explosions[i];
       e.life -= dt;
@@ -272,9 +436,10 @@ export class VFXManager {
       e.mesh.material.opacity = Math.max(0, (1 - progress) * 0.92);
     }
 
-    // Update expanding shockwaves
+    // Update expanding shockwaves (with jump-dodge reward detection!)
     for (let i = this.shockwaves.length - 1; i >= 0; i--) {
       const s = this.shockwaves[i];
+      const prevRadius = s.radius;
       s.radius += s.speed * dt;
       if (s.radius >= s.maxRadius) {
         this.scene.remove(s.mesh);
@@ -286,20 +451,59 @@ export class VFXManager {
       const t = s.radius / s.maxRadius;
       s.mesh.material.opacity = (1 - t) * 0.9;
 
-      // Hit check against Ultraman (player can jump over shockwave!)
-      if (s.hazardous && !s.hitPlayer && ultraman) {
+      if (s.hazardous && ultraman) {
         const dx = ultraman.position.x - s.origin.x;
         const dz = ultraman.position.z - s.origin.z;
         const dist = Math.hypot(dx, dz);
-        if (Math.abs(dist - s.radius) < 1.2 && ultraman.position.y < 1.35) {
+
+        if (!s.hitPlayer && Math.abs(dist - s.radius) < 1.15 && ultraman.position.y < 1.3) {
           s.hitPlayer = true;
-          const kb = new THREE.Vector3(dx, 0, dz).normalize().multiplyScalar(10);
-          onPlayerHitByHazard(50, kb, 'shockwave');
+          if (onPlayerHitByHazard) onPlayerHitByHazard(45, null, 'shockwave');
+        } else if (
+          !s.hitPlayer &&
+          !s.dodgedAwarded &&
+          prevRadius < dist &&
+          s.radius >= dist &&
+          ultraman.position.y >= 1.3
+        ) {
+          s.dodgedAwarded = true;
+          if (onShockwaveDodged) onShockwaveDodged();
         }
       }
     }
 
-    // Update Kaiju magma fireballs
+    // Update thrown boulders
+    for (let i = this.boulders.length - 1; i >= 0; i--) {
+      const b = this.boulders[i];
+      b.life -= dt;
+      b.group.position.addScaledVector(b.vel, dt);
+      b.rock.rotation.x += dt * 2.2;
+      b.rock.rotation.y += dt * 3.1;
+      b.reticle.rotation.z -= dt * 4.5;
+
+      if (b.life <= 0 || b.group.position.y < 0.8) {
+        this.spawnExplosion(b.group.position, 2.8, 0xff8833);
+        this.scene.remove(b.group);
+        this.boulders.splice(i, 1);
+        continue;
+      }
+
+      if (ultraman) {
+        const ultraCenter = new THREE.Vector3(
+          ultraman.position.x,
+          ultraman.position.y + 4.0,
+          ultraman.position.z
+        );
+        if (b.group.position.distanceTo(ultraCenter) < b.radius + 1.4) {
+          this.spawnExplosion(b.group.position, 3.2, 0xff6a1a);
+          if (onPlayerHitByHazard) onPlayerHitByHazard(45, null, 'boulder');
+          this.scene.remove(b.group);
+          this.boulders.splice(i, 1);
+        }
+      }
+    }
+
+    // Update Kaiju fireballs
     for (let i = this.fireballs.length - 1; i >= 0; i--) {
       const f = this.fireballs[i];
       f.life -= dt;
@@ -310,7 +514,6 @@ export class VFXManager {
         this.spawnSparks(f.group.position, 0xff7722, 1, 3.5);
       }
 
-      // Ground impact
       if (f.group.position.y <= 0.65 || f.life <= 0) {
         this.spawnExplosion(f.group.position, 2.0, 0xff5a14);
         this.scene.remove(f.group);
@@ -318,7 +521,6 @@ export class VFXManager {
         continue;
       }
 
-      // Hit check against Ultraman
       if (ultraman) {
         const ultraCenter = new THREE.Vector3(
           ultraman.position.x,
@@ -327,28 +529,50 @@ export class VFXManager {
         );
         if (f.group.position.distanceTo(ultraCenter) < f.radius + 1.35) {
           this.spawnExplosion(f.group.position, 2.4, 0xff5a14);
-          const kb = f.vel.clone().setY(0).normalize().multiplyScalar(0);
-          onPlayerHitByHazard(40, kb, 'fireball');
+          if (onPlayerHitByHazard) onPlayerHitByHazard(40, null, 'fireball');
           this.scene.remove(f.group);
           this.fireballs.splice(i, 1);
         }
       }
     }
 
-    // Update Ultraman's flying Energy Punch Waves (can smash incoming fireballs AND blast Kaiju!)
+    // Update Ultraman's flying Energy Punch Waves (smashes boulders & fireballs AND hits Kaiju!)
     for (let i = this.punchWaves.length - 1; i >= 0; i--) {
       const pw = this.punchWaves[i];
       pw.life -= dt;
       pw.group.position.addScaledVector(pw.vel, dt);
       pw.group.rotation.z += dt * 12;
 
-      // Smash any Kaiju fireballs in its path!
+      // Smash thrown boulders mid-air!
+      let smashedBoulder = false;
+      for (let j = this.boulders.length - 1; j >= 0; j--) {
+        const b = this.boulders[j];
+        if (pw.group.position.distanceTo(b.group.position) < b.radius + 2.3) {
+          const hitPos = b.group.position.clone();
+          this.spawnExplosion(hitPos, 4.2, 0xffe048);
+          this.spawnSparks(hitPos, 0x38f2ff, 22, 22);
+          this.scene.remove(b.group);
+          this.boulders.splice(j, 1);
+          if (pw.onSmashBoulder) pw.onSmashBoulder(hitPos);
+          smashedBoulder = true;
+          break;
+        }
+      }
+      if (smashedBoulder) {
+        this.scene.remove(pw.group);
+        this.punchWaves.splice(i, 1);
+        continue;
+      }
+
+      // Smash fireballs mid-air!
       for (let j = this.fireballs.length - 1; j >= 0; j--) {
         const fb = this.fireballs[j];
-        if (pw.group.position.distanceTo(fb.group.position) < 2.6) {
-          this.spawnExplosion(fb.group.position, 2.6, 0xffe266);
+        if (pw.group.position.distanceTo(fb.group.position) < 2.8) {
+          const fbPos = fb.group.position.clone();
+          this.spawnExplosion(fbPos, 2.8, 0xffe266);
           this.scene.remove(fb.group);
           this.fireballs.splice(j, 1);
+          if (onFireballSmashed) onFireballSmashed(fbPos);
         }
       }
 
@@ -376,22 +600,36 @@ export class VFXManager {
     }
   }
 
-  // Specium Beam can intercept and vaporize incoming fireballs mid-air!
-  interceptFireballsWithBeam(beamOrigin, beamDir, beamLength) {
+  interceptHazardsWithBeam(beamOrigin, beamDir, beamLength) {
     let destroyed = 0;
     const closest = new THREE.Vector3();
+
     for (let i = this.fireballs.length - 1; i >= 0; i--) {
       const f = this.fireballs[i];
       const toOrb = new THREE.Vector3().subVectors(f.group.position, beamOrigin);
       const proj = THREE.MathUtils.clamp(toOrb.dot(beamDir), 0, beamLength);
       closest.copy(beamOrigin).addScaledVector(beamDir, proj);
-      if (closest.distanceTo(f.group.position) < f.radius + 1.35) {
+      if (closest.distanceTo(f.group.position) < f.radius + 1.4) {
         this.spawnExplosion(f.group.position, 2.5, 0x38e8ff);
         this.scene.remove(f.group);
         this.fireballs.splice(i, 1);
         destroyed++;
       }
     }
+
+    for (let i = this.boulders.length - 1; i >= 0; i--) {
+      const b = this.boulders[i];
+      const toB = new THREE.Vector3().subVectors(b.group.position, beamOrigin);
+      const proj = THREE.MathUtils.clamp(toB.dot(beamDir), 0, beamLength);
+      closest.copy(beamOrigin).addScaledVector(beamDir, proj);
+      if (closest.distanceTo(b.group.position) < b.radius + 1.6) {
+        this.spawnExplosion(b.group.position, 3.8, 0x38e8ff);
+        this.scene.remove(b.group);
+        this.boulders.splice(i, 1);
+        destroyed++;
+      }
+    }
+
     return destroyed;
   }
 }

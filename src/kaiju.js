@@ -10,22 +10,24 @@ export class Kaiju {
     this.position = this.group.position;
     this.facingYaw = 0;
 
-    // AI State Machine (Fixed Position Battle + Self-Regeneration!)
-    this.state = 'idle'; // idle, windup_slam, slam, windup_fire, fire, windup_slash, slash, regen, stagger, dead
+    // AI State Machine (Arcade Wave Directed + Hit Flash + Beam Clash + Boulder Throw!)
+    this.state = 'idle'; // idle, windup_slam, slam, windup_fire, fire, windup_throw, throw, beam_clash, regen, stagger, dead
     this.stateTimer = 0;
     this.actionCooldown = 2.6;
     this.hitApplied = false;
     this.fireballsRemaining = 0;
     this.fireballInterval = 0;
     this.hurtFlashTimer = 0;
+    this.whiteFlashTimer = 0; // Crisp arcade hit-flash silhouette!
     this.beamHitAccum = 0;
     this.timeSinceHit = 0;
-    this.healSurgesRemaining = 2; // Dramatic mid-battle healing surges so kids can play longer!
+    this.healSurgesRemaining = 2;
     this.regenVfxAccum = 0;
     this.deathTimer = 0;
     this.explosionTick = 0;
     this.enraged = false;
-    this.telegraphText = '准备战斗 · 挥拳或停稳发射光线！';
+    this.directorControlled = true; // Wave director drives clean interactive rounds!
+    this.telegraphText = '准备战斗 · 跟着提示一起行动！';
     this.telegraphDanger = false;
 
     this._buildModel();
@@ -144,6 +146,20 @@ export class Kaiju {
     });
 
     // Head & Jaw
+    // Held overhead boulder mesh shown while Kaiju winds up a boulder throw!
+    this.heldBoulder = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(1.5, 0),
+      new THREE.MeshStandardMaterial({
+        color: 0x5c4c45,
+        emissive: 0xff5a14,
+        emissiveIntensity: 0.55,
+        roughness: 0.82,
+      })
+    );
+    this.heldBoulder.position.set(0, 4.2, 1.3);
+    this.heldBoulder.visible = false;
+    this.upperBody.add(this.heldBoulder);
+
     this.head = new THREE.Group();
     this.head.position.set(0, 2.05, 0.55);
     this.upperBody.add(this.head);
@@ -333,6 +349,7 @@ export class Kaiju {
     this.actionCooldown = 2.6;
     this.hitApplied = false;
     this.hurtFlashTimer = 0;
+    this.whiteFlashTimer = 0;
     this.beamHitAccum = 0;
     this.timeSinceHit = 0;
     this.healSurgesRemaining = 2;
@@ -361,6 +378,7 @@ export class Kaiju {
     const effDmg = this.state === 'regen' ? amount * 0.5 : amount;
     this.hp = Math.max(0, this.hp - effDmg);
     this.hurtFlashTimer = 0.14;
+    this.whiteFlashTimer = 0.068; // Arcade white hit flash!
     this.timeSinceHit = 0;
 
     if (!this.enraged && this.hp > 0 && this.hp <= this.maxHp * 0.45) {
@@ -402,22 +420,85 @@ export class Kaiju {
     return false;
   }
 
+  // Director trigger methods for clean, non-overlapping arcade interactive waves
+  commandBoulderThrow() {
+    if (this.state === 'dead' || this.state === 'regen') return false;
+    this.state = 'windup_throw';
+    this.stateTimer = 0.85;
+    this.hitApplied = false;
+    this.telegraphText = '⚠ 怪兽举起巨石！快挥手打碎它！';
+    this.telegraphDanger = true;
+    return true;
+  }
+
+  commandGroundSlam() {
+    if (this.state === 'dead' || this.state === 'regen') return false;
+    this.state = 'windup_slam';
+    this.stateTimer = 1.25;
+    this.hitApplied = false;
+    this.telegraphText = '⚠ 地震波来啦！双手高举跳起来！';
+    this.telegraphDanger = true;
+    return true;
+  }
+
+  commandFireballVolley(count = 2) {
+    if (this.state === 'dead' || this.state === 'regen') return false;
+    this.state = 'windup_fire';
+    this.stateTimer = 0.9;
+    this.fireballsRemaining = count;
+    this.fireballInterval = 0;
+    this.telegraphText = '⚠ 熔岩火球来袭！挥拳击碎它！';
+    this.telegraphDanger = true;
+    return true;
+  }
+
+  setBeamClashPose(active) {
+    if (this.state === 'dead') return;
+    if (active) {
+      this.state = 'beam_clash';
+      this.telegraphText = '⚡ 怪兽发射熔岩射线对波中！稳住十字压制它！';
+      this.telegraphDanger = true;
+    } else if (this.state === 'beam_clash') {
+      this.state = 'idle';
+    }
+  }
+
   updateAI(dt, time, targetPos, callbacks) {
     if (this.hurtFlashTimer > 0) this.hurtFlashTimer -= dt;
+    if (this.whiteFlashTimer > 0) this.whiteFlashTimer -= dt;
     this.timeSinceHit += dt;
 
-    // Hurt / Regen glow tint
-    if (this.state === 'regen') {
+    // Arcade Hit-Flash White Silhouette / Regen Glow Tint!
+    if (this.whiteFlashTimer > 0) {
+      this.scaleMat.emissive.setHex(0xd8ecff);
+      this.scaleMat.emissiveIntensity = 1.35;
+      this.bellyMat.emissive.setHex(0xd8ecff);
+      this.bellyMat.emissiveIntensity = 1.2;
+    } else if (this.state === 'regen') {
       this.scaleMat.emissive.setHex(0x164a28);
+      this.scaleMat.emissiveIntensity = 1.0;
+      this.bellyMat.emissive.setHex(0x164a28);
+      this.bellyMat.emissiveIntensity = 0.8;
     } else if (this.hurtFlashTimer > 0) {
-      this.scaleMat.emissive.setHex(0x4b2216);
+      this.scaleMat.emissive.setHex(0x5a2414);
+      this.scaleMat.emissiveIntensity = 1.0;
+      this.bellyMat.emissive.setHex(0x000000);
     } else {
       this.scaleMat.emissive.setHex(0x000000);
+      this.scaleMat.emissiveIntensity = 1.0;
+      this.bellyMat.emissive.setHex(0x000000);
+    }
+
+    // Held boulder visibility
+    this.heldBoulder.visible = this.state === 'windup_throw';
+    if (this.heldBoulder.visible) {
+      this.heldBoulder.rotation.y = time * 2.5;
     }
 
     // Update dorsal spike glow
     const baseEmissive = this.enraged ? 2.4 : 1.0;
-    const isChargingFire = this.state === 'windup_fire' || this.state === 'fire';
+    const isChargingFire =
+      this.state === 'windup_fire' || this.state === 'fire' || this.state === 'beam_clash';
     const isChargingSlam = this.state === 'windup_slam';
     this.spikes.forEach((s, idx) => {
       if (this.state === 'regen') {
@@ -438,7 +519,7 @@ export class Kaiju {
     this.coreGlow.intensity = this.enraged ? 4.2 : 2.2;
     this.mouthGlow.visible = isChargingFire || this.state === 'stagger';
     if (isChargingFire) {
-      const mScale = 1.0 + Math.sin(time * 26) * 0.35 + (this.state === 'windup_fire' ? 0.55 : 0.25);
+      const mScale = 1.0 + Math.sin(time * 26) * 0.35 + (this.state === 'windup_fire' ? 0.55 : 0.35);
       this.mouthGlow.scale.setScalar(mScale);
     } else {
       this.mouthGlow.scale.setScalar(1.0);
@@ -467,26 +548,36 @@ export class Kaiju {
       return;
     }
 
-    // Always face Ultraman cleanly from fixed spot (never walks closer!)
+    // Always face Ultraman cleanly from fixed spot
     const toTarget = new THREE.Vector3().subVectors(targetPos, this.position);
     toTarget.y = 0;
     this.facingYaw = Math.atan2(toTarget.x, toTarget.z);
     this.group.rotation.y = this.facingYaw;
 
-    // Gentle passive health regeneration whenever not hit for 2.6 seconds
-    if (this.state !== 'regen' && this.timeSinceHit > 2.6 && this.hp < this.maxHp) {
-      this.hp = Math.min(this.maxHp, this.hp + 60 * dt);
+    // Gentle passive health regeneration if idle without hits for 3.2s
+    if (this.state !== 'regen' && this.state !== 'beam_clash' && this.timeSinceHit > 3.2 && this.hp < this.maxHp) {
+      this.hp = Math.min(this.maxHp, this.hp + 48 * dt);
       this.regenVfxAccum += dt;
-      if (this.regenVfxAccum > 0.65) {
+      if (this.regenVfxAccum > 0.7) {
         this.regenVfxAccum = 0;
         if (callbacks.onRegenPulse) callbacks.onRegenPulse(this.position, false);
       }
     }
 
+    // Beam Clash roaring counter-beam pose
+    if (this.state === 'beam_clash') {
+      this.upperBody.rotation.x = THREE.MathUtils.lerp(this.upperBody.rotation.x, 0.12, dt * 8);
+      this.leftArm.rotation.x = THREE.MathUtils.lerp(this.leftArm.rotation.x, -1.1, dt * 8);
+      this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, -1.1, dt * 8);
+      this.jaw.rotation.x = 0.82;
+      this._animateTail(time, 2.0);
+      return;
+    }
+
     // Dramatic Healing Surge State!
     if (this.state === 'regen') {
       this.stateTimer -= dt;
-      this.hp = Math.min(this.maxHp, this.hp + 300 * dt); // Heals ~750 HP over 2.5s!
+      this.hp = Math.min(this.maxHp, this.hp + 300 * dt);
       this.upperBody.rotation.x = THREE.MathUtils.lerp(this.upperBody.rotation.x, -0.35, dt * 6);
       this.leftArm.rotation.x = THREE.MathUtils.lerp(this.leftArm.rotation.x, -1.9, dt * 6);
       this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, -1.9, dt * 6);
@@ -498,7 +589,7 @@ export class Kaiju {
       }
       if (this.stateTimer <= 0) {
         this.state = 'idle';
-        this.actionCooldown = 1.8;
+        this.actionCooldown = 1.6;
       }
       this._animateTail(time, 1.4);
       return;
@@ -506,7 +597,7 @@ export class Kaiju {
 
     if (this.state === 'stagger') {
       this.stateTimer -= dt;
-      this.upperBody.rotation.x = THREE.MathUtils.lerp(this.upperBody.rotation.x, -0.38, dt * 8);
+      this.upperBody.rotation.x = THREE.MathUtils.lerp(this.upperBody.rotation.x, -0.42, dt * 8);
       this.jaw.rotation.x = 0.55;
       if (this.stateTimer <= 0) {
         this.state = 'idle';
@@ -516,37 +607,45 @@ export class Kaiju {
       return;
     }
 
-    if (this.state === 'idle' || this.state === 'chase') {
-      this.actionCooldown -= dt;
-      this.telegraphText =
-        this.timeSinceHit > 2.6 && this.hp < this.maxHp
-          ? '✨ 怪兽正在缓慢回血 · 快出拳或发激光！'
-          : this.enraged
-            ? '怪兽生气了 · 准备躲避哦'
-            : '怪兽蓄势待发 · 大力挥拳或停稳发射光线！';
-      this.telegraphDanger = this.enraged;
-
-      if (this.actionCooldown <= 0) {
-        const roll = Math.random();
-        if (roll < 0.44) {
-          this.state = 'windup_slam';
-          this.stateTimer = this.enraged ? 1.2 : 1.4;
-          this.hitApplied = false;
-          this.telegraphText = '⚠ 地震波来啦！双手高举跳起来躲避！';
-          this.telegraphDanger = true;
-          callbacks.onRoar();
-        } else {
-          this.state = 'windup_fire';
-          this.stateTimer = this.enraged ? 1.0 : 1.2;
-          this.fireballsRemaining = this.enraged ? 3 : 2;
-          this.fireballInterval = 0;
-          this.telegraphText = '⚠ 怪兽要吐火球啦！挥拳光波或激光可击碎！';
-          this.telegraphDanger = true;
-          callbacks.onRoar();
-        }
+    // Boulder Throw windup -> throw!
+    if (this.state === 'windup_throw') {
+      this.stateTimer -= dt;
+      this.upperBody.rotation.x = THREE.MathUtils.lerp(this.upperBody.rotation.x, -0.32, dt * 8);
+      this.leftArm.rotation.x = THREE.MathUtils.lerp(this.leftArm.rotation.x, -2.8, dt * 10);
+      this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, -2.8, dt * 10);
+      this.jaw.rotation.x = 0.55;
+      if (this.stateTimer <= 0) {
+        this.state = 'throw';
+        this.stateTimer = 0.45;
       }
+      this._animateTail(time, 1.5);
+      return;
+    }
 
+    if (this.state === 'throw') {
+      this.stateTimer -= dt;
+      this.upperBody.rotation.x = THREE.MathUtils.lerp(this.upperBody.rotation.x, 0.42, dt * 16);
+      this.leftArm.rotation.x = THREE.MathUtils.lerp(this.leftArm.rotation.x, 0.35, dt * 16);
+      this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, 0.35, dt * 16);
+      this.jaw.rotation.x = 0.2;
+      if (!this.hitApplied && this.stateTimer < 0.36) {
+        this.hitApplied = true;
+        const launchPos = this.position.clone().add(new THREE.Vector3(0, 7.2, 2.2));
+        if (callbacks.onThrowBoulder) callbacks.onThrowBoulder(launchPos);
+      }
+      if (this.stateTimer <= 0) {
+        this.state = 'idle';
+      }
+      this._animateTail(time, 1.3);
+      return;
+    }
+
+    if (this.state === 'idle' || this.state === 'chase') {
       this._animateWalk(time, dt, false);
+      // Slight hit recoil bounce when struck during barrage!
+      if (this.hurtFlashTimer > 0) {
+        this.upperBody.rotation.x = -0.18;
+      }
       return;
     }
 
@@ -577,7 +676,6 @@ export class Kaiju {
       }
       if (this.stateTimer <= 0) {
         this.state = 'idle';
-        this.actionCooldown = this.enraged ? 2.4 : 3.0;
       }
       this._animateTail(time, 1.0);
       return;
@@ -601,7 +699,7 @@ export class Kaiju {
       this.upperBody.rotation.x = THREE.MathUtils.lerp(this.upperBody.rotation.x, 0.16, dt * 8);
       if (this.fireballInterval <= 0 && this.fireballsRemaining > 0) {
         this.fireballsRemaining -= 1;
-        this.fireballInterval = this.enraged ? 0.48 : 0.58;
+        this.fireballInterval = 0.55;
         const mouth = this.getMouthWorld();
         const aimDir = new THREE.Vector3().subVectors(
           new THREE.Vector3(targetPos.x, targetPos.y + 3.8, targetPos.z),
@@ -613,7 +711,6 @@ export class Kaiju {
       }
       if (this.fireballsRemaining <= 0 && this.fireballInterval <= -0.25) {
         this.state = 'idle';
-        this.actionCooldown = this.enraged ? 2.3 : 2.9;
       }
       this._animateTail(time, 1.1);
     }

@@ -2,14 +2,38 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>ULTRAMAN DYNA — 戴拿奥特曼 3D 体感决战</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>ULTRAMAN DYNA — 戴拿奥特曼 3D 变身大决战</title>
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
   <div id="canvas-container"></div>
   <div id="floating-layer" class="floating-layer"></div>
-  <video id="webcam-video" playsinline muted class="hidden"></video>
+  <div id="screen-flash" class="screen-flash"></div>
+  <video id="webcam-video" autoplay playsinline webkit-playsinline="true" muted class="hidden"></video>
+
+  <!-- Opening Transformation Ritual Banner -->
+  <div id="transform-banner" class="transform-banner hidden">
+    <div class="transform-eyebrow">FLASH TRANSFORMATION · 闪光变身</div>
+    <div class="transform-title" id="transform-title">✨ 高举一只手，变身戴拿奥特曼！</div>
+    <div class="transform-track">
+      <div class="transform-fill" id="transform-fill"></div>
+    </div>
+    <button id="btn-skip-transform" class="mini-btn transform-skip-btn" type="button">直接变身 (Space)</button>
+  </div>
+
+  <!-- Tokusatsu Kaiju Entrance Dossier Card -->
+  <div id="kaiju-dossier" class="kaiju-dossier hidden">
+    <div class="dossier-tag">KAIJU WARNING · 怪兽登场</div>
+    <h3 class="dossier-name">熔岩巨兽 · VULCAN-GOMORA</h3>
+    <div class="dossier-specs">
+      <span>身高：<strong>65 米</strong></span>
+      <span>体重：<strong>20,000 吨</strong></span>
+      <span>绝招：<strong>巨石投掷 · 熔岩射线</strong></span>
+    </div>
+  </div>
 
   <!-- Battle HUD -->
   <div id="hud" class="hud hidden">
@@ -31,16 +55,18 @@
           <div class="bar-ghost" id="ultra-hp-ghost"></div>
         </div>
         <div class="energy-row">
-          <span class="energy-label">SOLGENT 索尔捷特能量</span>
-          <span class="energy-pct" id="ultra-energy-text">100%</span>
+          <span class="energy-label">SOLGENT 必杀星能</span>
+          <span class="energy-pct" id="ultra-energy-text">0 / 5 颗星</span>
         </div>
-        <div class="bar-track energy-track">
-          <div class="bar-fill energy-fill" id="ultra-energy-bar"></div>
-          <div class="energy-threshold" title="发射最低能量 15%"></div>
+        <div class="star-gauge" id="star-gauge" aria-label="必杀能量星槽">
+          <span class="star-slot">★</span>
+          <span class="star-slot">★</span>
+          <span class="star-slot">★</span>
+          <span class="star-slot">★</span>
+          <span class="star-slot">★</span>
         </div>
         <div class="status-pills">
-          <span class="pill" id="pill-beam-ready">光线就绪</span>
-          <span class="pill pill-combo hidden" id="pill-combo">0 HIT</span>
+          <span class="pill" id="pill-beam-ready">连打攒满 5 星释放必杀光线</span>
         </div>
       </div>
 
@@ -50,30 +76,46 @@
         <div class="alert-banner hidden" id="alert-banner">WARNING</div>
       </div>
 
-      <!-- Kaiju Status -->
-      <div class="fighter-panel fighter-right">
-        <div class="fighter-header">
-          <div class="hp-readout" id="kaiju-hp-text">4200 / 4200</div>
-          <div class="fighter-title align-right">
-            <span class="fighter-tag tag-kaiju" id="kaiju-phase-tag">古代怪兽 · 狂暴警戒</span>
-            <h2 class="fighter-name"><small>熔岩巨兽</small> VULCAN-GOMORA</h2>
+      <!-- Kaiju Status + Big Arcade Combo Counter -->
+      <div class="fighter-right-wrap">
+        <div class="fighter-panel fighter-right">
+          <div class="fighter-header">
+            <div class="hp-readout" id="kaiju-hp-text">4200 / 4200</div>
+            <div class="fighter-title align-right">
+              <span class="fighter-tag tag-kaiju" id="kaiju-phase-tag">古代怪兽 · 第一回合</span>
+              <h2 class="fighter-name"><small>熔岩巨兽</small> VULCAN-GOMORA</h2>
+            </div>
           </div>
+          <div class="bar-track hp-track">
+            <div class="bar-fill kaiju-hp-fill" id="kaiju-hp-bar"></div>
+            <div class="bar-ghost" id="kaiju-hp-ghost"></div>
+          </div>
+          <div class="kaiju-telegraph" id="kaiju-telegraph">跟着下方提示一起行动！</div>
         </div>
-        <div class="bar-track hp-track">
-          <div class="bar-fill kaiju-hp-fill" id="kaiju-hp-bar"></div>
-          <div class="bar-ghost" id="kaiju-hp-ghost"></div>
+
+        <div class="arcade-combo-box hidden" id="arcade-combo-box">
+          <span class="combo-num" id="combo-num">0</span>
+          <span class="combo-unit">连击!</span>
         </div>
-        <div class="kaiju-telegraph" id="kaiju-telegraph">目标锁定中 · 保持机动</div>
       </div>
     </div>
 
-    <!-- Bottom Controls & Motion Visor -->
+    <!-- Bottom Interactive Arcade Action Guide + Motion Visor -->
     <div class="hud-bottom">
-      <div class="controls-legend" id="controls-legend">
-        <span class="key-highlight">🙅 胸前十字 / L手势：发射索尔捷特光线</span>
-        <span>🥊 左右挥拳：格斗连击</span>
-        <span>🏃 身体左右倾：走位 / 快速侧倾闪避</span>
-        <span>🙌 双手高举：跳跃躲避震荡波</span>
+      <!-- Big Arcade "Follow Along!" Wave Prompt Banner -->
+      <div class="wave-prompt hidden" id="wave-prompt">
+        <div class="wave-icon" id="wave-icon">🥊</div>
+        <div class="wave-body">
+          <div class="wave-sub" id="wave-sub">跟着一起做！</div>
+          <div class="wave-title" id="wave-title">双手交替向前挥动，发射能量光弹！</div>
+          <div class="clash-bar-wrap hidden" id="clash-bar-wrap">
+            <div class="clash-bar-track">
+              <div class="clash-bar-fill" id="clash-bar-fill"></div>
+            </div>
+            <span class="clash-bar-label">⚡ 稳住十字手势压制怪兽！</span>
+          </div>
+        </div>
+        <div class="wave-countdown" id="wave-countdown">9</div>
       </div>
 
       <div class="hud-right-stack">
@@ -85,16 +127,16 @@
           </div>
           <canvas id="pose-canvas" width="240" height="180"></canvas>
           <div class="visor-footer">
-            <button id="btn-calibrate" class="mini-btn" type="button" title="重置中心站姿 (C)">🎯 校准姿态</button>
+            <button id="btn-calibrate" class="mini-btn" type="button" title="重置姿态 (C)">🎯 校准</button>
             <button id="btn-toggle-cam" class="mini-btn" type="button">关闭体感</button>
           </div>
         </div>
 
         <div class="hud-actions">
           <button id="btn-enable-cam-hud" class="action-btn beam-btn" type="button">📷 开启体感摄像头</button>
-          <button id="btn-beam" class="action-btn beam-btn hidden" type="button">按住发射光线 (K)</button>
-          <button id="btn-punch" class="action-btn hidden" type="button">格斗 (J)</button>
-          <button id="btn-mute" class="icon-btn" type="button" title="音效开关">🔊 音效</button>
+          <button id="btn-beam" class="action-btn beam-btn hidden" type="button">按住发激光 (K)</button>
+          <button id="btn-punch" class="action-btn hidden" type="button">挥拳光波 (J)</button>
+          <button id="btn-mute" class="icon-btn" type="button" title="音效与语音开关">🔊 声音</button>
         </div>
       </div>
     </div>
@@ -103,63 +145,73 @@
   <!-- Start Screen -->
   <div id="start-overlay" class="overlay">
     <div class="overlay-card">
-      <div class="eyebrow">ULTRAMAN DYNA · WEBCAM MOTION CAPTURE · THREE.JS</div>
-      <h1 class="main-title">戴拿奥特曼 3D 体感决战</h1>
+      <div class="eyebrow">ULTRAMAN DYNA · 3D ARCADE MOTION BATTLE</div>
+      <h1 class="main-title">戴拿奥特曼 · 变身大决战</h1>
       <p class="subtitle">
-        打开摄像头捕捉你的<strong>上半身动作</strong>，戴拿奥特曼将实时同步你的双臂姿态！摆出<strong>十字 / L 型手势</strong>即可发射索尔捷特光线。
+        打开摄像头，跟着语音和提示一起玩！<strong>高举单手变身</strong> → <strong>连打发飞镖</strong> → <strong>挥手碎巨石</strong> → <strong>满星十字对波终结怪兽</strong>！
       </p>
       <div class="briefing-grid">
         <div class="brief-item brief-highlight">
-          <div class="brief-key">⚡ 发射索尔捷特光线</div>
-          <div class="brief-val">胸前摆出 <strong>L 型 / 十字</strong> 并 <strong>保持不动蓄力</strong></div>
+          <div class="brief-key">✨ 1. 闪光变身</div>
+          <div class="brief-val">开场 <strong>高举一只手</strong> 触发戴拿登场</div>
         </div>
         <div class="brief-item">
-          <div class="brief-key">🥊 夸张重拳光波（回能 + 打火球）</div>
-          <div class="brief-val">大幅度 <strong>左右挥拳</strong> 击出能量拳波</div>
+          <div class="brief-key">🥊 2. 连打光弹 & 打碎巨石</div>
+          <div class="brief-val">跟着提示 <strong>大力挥拳</strong> 攒满 5 颗星</div>
         </div>
         <div class="brief-item">
-          <div class="brief-key">🦘 原地跳跃躲避地震波</div>
-          <div class="brief-val"><strong>双手高举过头</strong> 或原地轻跳（无需移动走位）</div>
+          <div class="brief-key">🙌 3. 地震波跳跳乐</div>
+          <div class="brief-val"><strong>双手高举过头</strong> 跳过红光震荡波</div>
         </div>
-        <div class="brief-item">
-          <div class="brief-key">✨ 怪兽体力恢复</div>
-          <div class="brief-val">怪兽会恢复体力，可以尽情多玩一会儿！</div>
+        <div class="brief-item brief-highlight">
+          <div class="brief-key">⚡ 4. 满星必杀对波</div>
+          <div class="brief-val">胸前摆 <strong>L / 十字手势不动</strong> 压爆怪兽</div>
         </div>
       </div>
 
       <div class="start-actions">
-        <button id="btn-start-motion" class="primary-btn" type="button">📷 开启摄像头 · 体感出击</button>
+        <button id="btn-start-motion" class="primary-btn" type="button">📷 开启摄像头 · 变身出击</button>
         <div class="secondary-row">
-          <button id="btn-start-keyboard" class="secondary-btn" type="button">改用键鼠模式</button>
-          <button id="btn-import-glb" class="secondary-btn" type="button" title="支持导入 Sketchfab / Blender 等高精度 .glb 模型">📦 导入 .glb 模型</button>
+          <button id="btn-start-keyboard" class="secondary-btn" type="button">改用键鼠体验</button>
+          <button id="btn-import-glb" class="secondary-btn" type="button" title="支持导入自定义 .glb 3D 模型">📦 更换 .glb 模型</button>
         </div>
         <input id="input-glb-file" type="file" accept=".glb,.gltf" class="hidden" />
       </div>
-      <div class="cam-status-msg" id="cam-status-msg">支持直接把外部 .glb 3D 模型拖进窗口替换奥特曼（或放入 public/models/ultraman-dyna.glb）</div>
+      <div class="cam-status-msg" id="cam-status-msg">仅在浏览器本地识别上半身动作，画面不上传服务器</div>
     </div>
   </div>
 
-  <!-- End Screen -->
+  <!-- End Screen + Hero Medal & Photo Certificate -->
   <div id="end-overlay" class="overlay hidden">
     <div class="overlay-card end-card">
+      <div class="medal-badge" id="medal-badge">SSS · 光之小勇士</div>
       <div class="eyebrow" id="end-eyebrow">MISSION COMPLETE</div>
-      <h1 class="main-title" id="end-title">怪兽已被击破！</h1>
-      <p class="subtitle" id="end-desc">城市重归和平，光之巨人完成使命。</p>
+      <h1 class="main-title" id="end-title">怪兽被打败啦！</h1>
+      <p class="subtitle" id="end-desc">阳光都市公园重归欢声笑语，戴拿奥特曼守护了大家！</p>
       <div class="stats-row">
-        <div class="stat-box">
-          <span class="stat-label">战斗耗时</span>
-          <strong class="stat-val" id="stat-time">00:00</strong>
-        </div>
-        <div class="stat-box">
-          <span class="stat-label">光线伤害</span>
-          <strong class="stat-val" id="stat-beam">0</strong>
-        </div>
         <div class="stat-box">
           <span class="stat-label">最高连击</span>
           <strong class="stat-val" id="stat-combo">0</strong>
         </div>
+        <div class="stat-box">
+          <span class="stat-label">击碎巨石</span>
+          <strong class="stat-val" id="stat-boulders">0</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">必杀光线</span>
+          <strong class="stat-val" id="stat-beams">0 次</strong>
+        </div>
       </div>
-      <button id="btn-restart" class="primary-btn" type="button">再次迎战 (R)</button>
+
+      <div id="photo-preview-wrap" class="photo-preview-wrap hidden">
+        <img id="photo-preview-img" alt="光之小勇士纪念卡" />
+        <a id="photo-download-link" class="mini-btn" download="ultraman-hero-card.png">⬇ 保存纪念合影卡</a>
+      </div>
+
+      <div class="end-actions">
+        <button id="btn-restart" class="primary-btn" type="button">再次变身迎战 (R)</button>
+        <button id="btn-photo-card" class="secondary-btn hidden" type="button">📸 拍一张奥特曼勇士合影卡</button>
+      </div>
       <div class="handsfree-restart hidden" id="handsfree-restart">
         <div class="handsfree-label">🙌 或保持 <strong>双手高举</strong> 免手触再来一局</div>
         <div class="handsfree-track">

@@ -260,6 +260,42 @@ export class SoundEngine {
     osc.stop(now + 0.23);
   }
 
+  playTransformFlash() {
+    if (!this._canPlay()) return;
+    const freqs = [392.0, 523.25, 659.25, 783.99, 1046.5];
+    freqs.forEach((f, idx) => {
+      const now = this.ctx.currentTime + idx * 0.065;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, now);
+      osc.frequency.exponentialRampToValueAtTime(f * 1.03, now + 0.55);
+      gain.gain.setValueAtTime(0.16, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.62);
+    });
+  }
+
+  playStarEarned() {
+    if (!this._canPlay()) return;
+    const now = this.ctx.currentTime;
+    [880, 1174.66, 1567.98].forEach((f, i) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, now + i * 0.06);
+      gain.gain.setValueAtTime(0.13, now + i * 0.06);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.06 + 0.24);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now + i * 0.06);
+      osc.stop(now + i * 0.06 + 0.26);
+    });
+  }
+
   playColorTimerBeep(timeSec) {
     if (!this._canPlay()) return;
     if (timeSec - this.lastTimerBeep < 0.72) return;
