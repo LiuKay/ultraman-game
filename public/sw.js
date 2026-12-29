@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ultraman-dyna-assets-v2';
+const CACHE_NAME = 'ultraman-dyna-assets-v3';
 
 const IMMUTABLE_PREFIXES = ['/models/', '/audio/', '/assets/'];
 

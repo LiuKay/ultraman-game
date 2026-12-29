@@ -1,7 +1,7 @@
-// Lightweight MoveNet SinglePose Lightning (uint8-quantized, ~2.2 MB) Pose Tracker
-// Runs directly on GPU WebGL (with CPU fallback) — 4.5x smaller than MediaPipe WASM!
+// Lightweight MoveNet SinglePose Lightning v4 (official float16, ~4.4 MB — 2.2x smaller than MediaPipe!)
+// Runs directly on GPU WebGL (with CPU fallback)
 
-const ASSET_CACHE_NAME = 'ultraman-dyna-assets-v2';
+const ASSET_CACHE_NAME = 'ultraman-dyna-assets-v3';
 const INPUT_SIZE = 192;
 
 // MoveNet COCO 17-Keypoint Indices (Upper Body)
@@ -215,18 +215,19 @@ export class UpperBodyPoseTracker {
       import('@tensorflow/tfjs-core'),
       import('@tensorflow/tfjs-converter'),
       import('@tensorflow/tfjs-backend-webgl'),
+      import('@tensorflow/tfjs-backend-cpu'),
     ]);
     this._tf = tf;
     this._loadGraphModel = converter.loadGraphModel;
     try {
       await tf.setBackend('webgl');
     } catch {
-      // Fallback to default registered backend if WebGL is unavailable
+      await tf.setBackend('cpu');
     }
     await tf.ready();
   }
 
-  // Parallel silent preloader: downloads TF.js runtime + MoveNet Lightning uint8 (~2.2 MB)
+  // Parallel silent preloader: downloads TF.js runtime + official MoveNet Lightning v4 (~4.4 MB)
   // concurrently and persists into Cache Storage so repeat visits open in < 1 second!
   preload(onProgress) {
     if (onProgress) {
@@ -235,17 +236,29 @@ export class UpperBodyPoseTracker {
     }
     if (this._preloadPromise) return this._preloadPromise;
 
-    const modelJsonUrl = new URL('models/movenet/model.json', document.baseURI).href;
-    const weightsUrl = new URL('models/movenet/weights-uint8.bin', document.baseURI).href;
+    const modelJsonUrl = new URL('models/movenet-v4/model.json', document.baseURI).href;
+    const shard1Url = new URL('models/movenet-v4/group1-shard1of2.bin', document.baseURI).href;
+    const shard2Url = new URL('models/movenet-v4/group1-shard2of2.bin', document.baseURI).href;
 
     const files = [
-      { url: modelJsonUrl, approxBytes: 160 * 1024, mime: 'application/json' },
-      { url: weightsUrl, approxBytes: 2327120, mime: 'application/octet-stream' },
+      { url: modelJsonUrl, approxBytes: 168 * 1024, mime: 'application/json' },
+      { url: shard1Url, approxBytes: 4194304, mime: 'application/octet-stream' },
+      { url: shard2Url, approxBytes: 455912, mime: 'application/octet-stream' },
     ];
+
+    const concatBuffers = (buffers) => {
+      const total = buffers.reduce((sum, b) => sum + b.byteLength, 0);
+      const out = new Uint8Array(total);
+      let off = 0;
+      for (const b of buffers) {
+        out.set(new Uint8Array(b), off);
+        off += b.byteLength;
+      }
+      return out.buffer;
+    };
 
     this._preloadPromise = (async () => {
       try {
-        // Start loading TF.js JS chunk in parallel with model bytes!
         const tfPromise = this._ensureTfRuntime();
 
         const cache =
@@ -255,17 +268,19 @@ export class UpperBodyPoseTracker {
 
         // Fast-path: already cached locally on iPad/browser!
         if (cache) {
-          const [cachedJson, cachedBin] = await Promise.all([
+          const [cachedJson, cachedS1, cachedS2] = await Promise.all([
             cache.match(modelJsonUrl),
-            cache.match(weightsUrl),
+            cache.match(shard1Url),
+            cache.match(shard2Url),
           ]);
-          if (cachedJson && cachedBin) {
-            const [modelJson, weightBuffer] = await Promise.all([
+          if (cachedJson && cachedS1 && cachedS2) {
+            const [modelJson, b1, b2] = await Promise.all([
               cachedJson.json(),
-              cachedBin.arrayBuffer(),
+              cachedS1.arrayBuffer(),
+              cachedS2.arrayBuffer(),
               tfPromise,
             ]);
-            this._preloadedArtifacts = { modelJson, weightBuffer };
+            this._preloadedArtifacts = { modelJson, weightBuffer: concatBuffers([b1, b2]) };
             this._emitPreload({
               progress: 1,
               done: true,
@@ -287,7 +302,7 @@ export class UpperBodyPoseTracker {
             progress: pct,
             done: false,
             cached: false,
-            text: `⚡ 后台预加载轻量体感引擎 ${Math.round(pct * 100)}%（仅约 2.2 MB，下次秒开）`,
+            text: `⚡ 后台预加载轻量体感引擎 ${Math.round(pct * 100)}%（约 4.4 MB，下次打开秒开）`,
           });
         };
 
@@ -356,15 +371,16 @@ export class UpperBodyPoseTracker {
           return bytes.buffer;
         };
 
-        // Download model.json + weights-uint8.bin + TF.js runtime IN PARALLEL!
-        const [jsonBuf, weightBuffer] = await Promise.all([
+        // Download model.json + both shards + TF.js runtime IN PARALLEL!
+        const [jsonBuf, b1, b2] = await Promise.all([
           fetchFileWithProgress(0),
           fetchFileWithProgress(1),
+          fetchFileWithProgress(2),
           tfPromise,
         ]);
 
         const modelJson = JSON.parse(new TextDecoder().decode(jsonBuf));
-        this._preloadedArtifacts = { modelJson, weightBuffer };
+        this._preloadedArtifacts = { modelJson, weightBuffer: concatBuffers([b1, b2]) };
 
         this._emitPreload({
           progress: 1,
@@ -373,7 +389,8 @@ export class UpperBodyPoseTracker {
           text: '✅ 轻量体感引擎已就绪（已缓存在本机，下次打开秒开！）',
         });
         return true;
-      } catch {
+      } catch (err) {
+        console.warn('[PoseTracker] preload failed:', err);
         this._emitPreload({ progress: 0, done: false, cached: false, text: '' });
         this._preloadPromise = null;
         return false;
@@ -457,7 +474,7 @@ export class UpperBodyPoseTracker {
           };
           this._preloadProgressListeners.add(progressListener);
           if (onStatus) {
-            onStatus(this._preloadState.text || '正在加载轻量体感模型（约 2.2 MB）...');
+            onStatus(this._preloadState.text || '正在加载轻量体感模型（约 4.4 MB）...');
           }
           await this._preloadPromise;
         }
@@ -482,7 +499,7 @@ export class UpperBodyPoseTracker {
           };
           this.model = await this._loadGraphModel(ioHandler);
         } else {
-          const modelUrl = new URL('models/movenet/model.json', document.baseURI).href;
+          const modelUrl = new URL('models/movenet-v4/model.json', document.baseURI).href;
           this.model = await this._loadGraphModel(modelUrl);
         }
 
@@ -585,11 +602,9 @@ export class UpperBodyPoseTracker {
     const nowMs = performance.now();
     if (
       !this._inferring &&
-      this.video.currentTime !== this.lastVideoTime &&
       nowMs - this.lastInferenceMs >= this.minInferenceIntervalMs
     ) {
       const frameDt = Math.max(0.016, Math.min(0.12, (nowMs - this.lastInferenceMs) / 1000));
-      this.lastVideoTime = this.video.currentTime;
       this.lastInferenceMs = nowMs;
       this._runInferenceAsync(frameDt);
     }
@@ -642,8 +657,9 @@ export class UpperBodyPoseTracker {
 
       this._processLandmarks(keypoints, frameDt);
       this._drawVisorOverlay();
-    } catch {
-      // Non-fatal frame error; skip frame cleanly
+    } catch (err) {
+      console.error('[PoseTracker] inference error:', err);
+      this.state.gestureLabel = '⚠️ 姿态识别帧异常，正在自动恢复...';
     } finally {
       this._inferring = false;
     }
