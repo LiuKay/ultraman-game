@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { buildArena } from './arena.js';
 import { SoundEngine } from './audio.js';
 import { Kaiju } from './kaiju.js';
-import { UpperBodyPoseTracker } from './poseTracker.js';
+import { diagnoseCameraEnvironment, UpperBodyPoseTracker } from './poseTracker.js';
 import { Ultraman } from './ultraman.js';
 import { VFXManager } from './vfx.js';
 import { VoiceManager } from './voice.js';
@@ -95,6 +95,7 @@ export class UltramanGame {
     this._cacheUI();
     this._bindEvents();
     this._resetEntities();
+    this._initCameraPreload();
     this._loop();
   }
 
@@ -114,6 +115,8 @@ export class UltramanGame {
       btnImportGlb: document.getElementById('btn-import-glb'),
       inputGlbFile: document.getElementById('input-glb-file'),
       camStatusMsg: document.getElementById('cam-status-msg'),
+      preloadBarWrap: document.getElementById('preload-bar-wrap'),
+      preloadBarFill: document.getElementById('preload-bar-fill'),
       floatingLayer: document.getElementById('floating-layer'),
       handsfreeRestart: document.getElementById('handsfree-restart'),
       handsfreeFill: document.getElementById('handsfree-fill'),
@@ -383,6 +386,33 @@ export class UltramanGame {
       const muted = this.sound.toggleMute();
       this.voice.setMuted(muted);
       this.ui.btnMute.textContent = muted ? '🔇 静音' : '🔊 声音';
+    });
+  }
+
+  _initCameraPreload() {
+    const env = diagnoseCameraEnvironment();
+    if (!env.supported) {
+      this.ui.camStatusMsg.className = 'cam-status-msg error';
+      this.ui.camStatusMsg.textContent = `⚠️ ${env.reason}`;
+      return;
+    }
+
+    // Start silent background preload right away while the user reads the start screen!
+    this.poseTracker.preload((st) => {
+      if (this.mode !== 'menu') return;
+      if (!this.poseTracker.loading && st.text) {
+        this.ui.camStatusMsg.className = st.done ? 'cam-status-msg ok' : 'cam-status-msg';
+        this.ui.camStatusMsg.textContent = st.text;
+      }
+      if (st.progress > 0 && !st.done) {
+        this.ui.preloadBarWrap.classList.remove('hidden');
+        this.ui.preloadBarFill.style.width = `${Math.round(st.progress * 100)}%`;
+      } else if (st.done) {
+        this.ui.preloadBarFill.style.width = '100%';
+        setTimeout(() => {
+          this.ui.preloadBarWrap.classList.add('hidden');
+        }, 700);
+      }
     });
   }
 

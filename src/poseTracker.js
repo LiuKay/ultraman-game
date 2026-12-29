@@ -67,6 +67,58 @@ function normalize3(x, y, z) {
   return { x: x / len, y: y / len, z: z / len };
 }
 
+const ASSET_CACHE_NAME = 'ultraman-dyna-assets-v1';
+
+// Tiny 16-byte WebAssembly module to check SIMD support (matches MediaPipe's own wasm selector)
+function supportsWasmSimd() {
+  try {
+    return WebAssembly.validate(
+      new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11])
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function diagnoseCameraEnvironment() {
+  const hasMediaDevices = Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  if (hasMediaDevices) return { supported: true, reason: null };
+
+  const ua = navigator.userAgent || '';
+  const isInAppBrowser =
+    /MicroMessenger|Lark|Feishu|DingTalk|QQ\/|Weibo|XiaoHongShu|BytedanceWebview|FBAN|FBAV|Instagram|Line\//i.test(
+      ua
+    );
+  const isLocalhost =
+    location.hostname === 'localhost' ||
+    location.hostname === '127.0.0.1' ||
+    location.hostname === '[::1]';
+
+  if (!window.isSecureContext && !isLocalhost) {
+    return {
+      supported: false,
+      reason:
+        '当前是 http:// 非加密网址，iPad/浏览器会禁用摄像头！请改用 https:// 访问（并在 Cloudflare 开启「始终使用 HTTPS」）',
+    };
+  }
+  if (isInAppBrowser) {
+    return {
+      supported: false,
+      reason: '检测到 App 内置浏览器限制摄像头，请点右上角菜单选择「在 Safari / 系统浏览器中打开」',
+    };
+  }
+  if (window.self !== window.top) {
+    return {
+      supported: false,
+      reason: '当前在网页内嵌窗口中，请直接在新标签页打开网址以使用摄像头',
+    };
+  }
+  return {
+    supported: false,
+    reason: '当前浏览器不支持摄像头访问，请使用 iPad/iOS 自带 Safari（iPadOS 14.3+）或最新版 Chrome / Edge 打开',
+  };
+}
+
 export class UpperBodyPoseTracker {
   constructor(videoEl, canvasEl) {
     this.video = videoEl;
@@ -79,6 +131,10 @@ export class UpperBodyPoseTracker {
     this.active = false;
     this.loading = false;
     this.error = null;
+    this._preloadPromise = null;
+    this._preloadedModelBytes = null;
+    this._preloadProgressListeners = new Set();
+    this._preloadState = { progress: 0, done: false, cached: false, text: '' };
 
     this.lastVideoTime = -1;
     this.lastInferenceMs = 0;
@@ -138,19 +194,165 @@ export class UpperBodyPoseTracker {
     }
   }
 
-  async enable(onStatus) {
-    if (this.active) return true;
-    if (this.loading) return false;
-    this.loading = true;
-    this.error = null;
-
-    try {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error('当前浏览器不支持摄像头访问（请使用 Chrome / Edge / Safari 并在 localhost 打开）');
+  _emitPreload(partial) {
+    this._preloadState = { ...this._preloadState, ...partial };
+    for (const cb of this._preloadProgressListeners) {
+      try {
+        cb(this._preloadState);
+      } catch {
+        // ignore listener error
       }
+    }
+  }
 
-      if (onStatus) onStatus('正在请求摄像头权限...');
-      this.stream = await navigator.mediaDevices.getUserMedia({
+  // Silently preload MediaPipe WASM + pose model in background & persist into Cache Storage for instant repeat visits!
+  preload(onProgress) {
+    if (onProgress) {
+      this._preloadProgressListeners.add(onProgress);
+      if (this._preloadState.text) onProgress(this._preloadState);
+    }
+    if (this._preloadPromise) return this._preloadPromise;
+
+    const wasmRoot = new URL('mediapipe/wasm', document.baseURI).href.replace(/\/$/, '');
+    const modelUrl = new URL('mediapipe/pose_landmarker_lite.task', document.baseURI).href;
+    const useSimd = supportsWasmSimd();
+    const wasmJsUrl = `${wasmRoot}/${useSimd ? 'vision_wasm_internal.js' : 'vision_wasm_module_internal.js'}`;
+    const wasmBinUrl = `${wasmRoot}/${useSimd ? 'vision_wasm_internal.wasm' : 'vision_wasm_module_internal.wasm'}`;
+
+    const files = [
+      { url: wasmJsUrl, approxBytes: 340 * 1024, mime: 'application/javascript', isModel: false },
+      { url: modelUrl, approxBytes: 5.5 * 1024 * 1024, mime: 'application/octet-stream', isModel: true },
+      { url: wasmBinUrl, approxBytes: 14.2 * 1024 * 1024, mime: 'application/wasm', isModel: false },
+    ];
+
+    this._preloadPromise = (async () => {
+      try {
+        const cache =
+          typeof window !== 'undefined' && 'caches' in window && window.isSecureContext
+            ? await window.caches.open(ASSET_CACHE_NAME).catch(() => null)
+            : null;
+
+        // Fast-path: check if all 3 files are already persisted in Cache Storage!
+        if (cache) {
+          const matches = await Promise.all(files.map((f) => cache.match(f.url)));
+          if (matches.every(Boolean)) {
+            const modelResp = matches[1];
+            this._preloadedModelBytes = new Uint8Array(await modelResp.arrayBuffer());
+            this._emitPreload({
+              progress: 1,
+              done: true,
+              cached: true,
+              text: '⚡ 体感引擎已从本机缓存就绪（无需等待，秒开！）',
+            });
+            return true;
+          }
+        }
+
+        const totals = files.map((f) => f.approxBytes);
+        const loaded = files.map(() => 0);
+
+        const reportBytes = () => {
+          const sumLoaded = loaded.reduce((a, b) => a + b, 0);
+          const sumTotal = Math.max(1, totals.reduce((a, b) => a + b, 0));
+          const pct = clamp(sumLoaded / sumTotal, 0, 0.99);
+          this._emitPreload({
+            progress: pct,
+            done: false,
+            cached: false,
+            text: `⚡ 后台预加载体感引擎中 ${Math.round(pct * 100)}%（首次加载会自动缓存至本机，下次秒开）`,
+          });
+        };
+
+        reportBytes();
+
+        for (let i = 0; i < files.length; i++) {
+          const f = files[i];
+          if (cache) {
+            const hit = await cache.match(f.url);
+            if (hit) {
+              if (f.isModel) {
+                this._preloadedModelBytes = new Uint8Array(await hit.arrayBuffer());
+              }
+              loaded[i] = totals[i];
+              reportBytes();
+              continue;
+            }
+          }
+
+          const resp = await fetch(f.url, { cache: 'force-cache' });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+
+          const headerLen = parseInt(resp.headers.get('content-length') || '0', 10);
+          if (headerLen > 0) totals[i] = headerLen;
+
+          let bytes;
+          if (resp.body && resp.body.getReader) {
+            const reader = resp.body.getReader();
+            const chunks = [];
+            let received = 0;
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value) {
+                chunks.push(value);
+                received += value.byteLength;
+                loaded[i] = received;
+                if (received > totals[i]) totals[i] = received;
+                reportBytes();
+              }
+            }
+            bytes = new Uint8Array(received);
+            let offset = 0;
+            for (const chunk of chunks) {
+              bytes.set(chunk, offset);
+              offset += chunk.byteLength;
+            }
+          } else {
+            bytes = new Uint8Array(await resp.arrayBuffer());
+            loaded[i] = bytes.byteLength;
+            totals[i] = bytes.byteLength;
+            reportBytes();
+          }
+
+          if (f.isModel) {
+            this._preloadedModelBytes = bytes;
+          }
+
+          // Persist into Cache Storage with accurate MIME type (especially application/wasm!)
+          if (cache) {
+            const contentType = resp.headers.get('content-type') || f.mime;
+            const cacheResp = new Response(bytes, {
+              status: 200,
+              headers: {
+                'Content-Type': contentType,
+                'Cache-Control': 'public, max-age=31536000, immutable',
+              },
+            });
+            await cache.put(f.url, cacheResp).catch(() => {});
+          }
+        }
+
+        this._emitPreload({
+          progress: 1,
+          done: true,
+          cached: false,
+          text: '✅ 体感引擎预加载完成（已缓存在本机，下次打开秒开！）',
+        });
+        return true;
+      } catch {
+        // Non-fatal: enable() will still fetch directly if preload fails
+        this._emitPreload({ progress: 0, done: false, cached: false, text: '' });
+        this._preloadPromise = null;
+        return false;
+      }
+    })();
+
+    return this._preloadPromise;
+  }
+
+  async _openCameraStream() {
+    const attempts = [
+      {
         video: {
           width: { ideal: 640 },
           height: { ideal: 480 },
@@ -158,41 +360,91 @@ export class UpperBodyPoseTracker {
           facingMode: 'user',
         },
         audio: false,
-      });
+      },
+      { video: { facingMode: 'user' }, audio: false },
+      { video: true, audio: false },
+    ];
+
+    let lastErr = null;
+    for (const constraints of attempts) {
+      try {
+        return await navigator.mediaDevices.getUserMedia(constraints);
+      } catch (err) {
+        lastErr = err;
+        // Don't retry if user explicitly denied permission or no camera hardware exists
+        if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError' || err?.name === 'NotFoundError') {
+          break;
+        }
+      }
+    }
+
+    if (lastErr?.name === 'NotAllowedError' || lastErr?.name === 'PermissionDeniedError') {
+      throw new Error('摄像头权限被拒绝，请在浏览器地址栏或 iPad「设置 → Safari 浏览器 → 相机」设为允许后刷新重试');
+    }
+    if (lastErr?.name === 'NotFoundError' || lastErr?.name === 'DevicesNotFoundError') {
+      throw new Error('未检测到可用摄像头，请确认设备已连接摄像头');
+    }
+    if (lastErr?.name === 'NotReadableError' || lastErr?.name === 'TrackStartError') {
+      throw new Error('摄像头正被其他应用占用，请关闭其他使用摄像头的 App 后重试');
+    }
+    throw lastErr || new Error('摄像头启动失败');
+  }
+
+  async enable(onStatus) {
+    if (this.active) return true;
+    if (this.loading) return false;
+    this.loading = true;
+    this.error = null;
+
+    let progressListener = null;
+
+    try {
+      const env = diagnoseCameraEnvironment();
+      if (!env.supported) {
+        throw new Error(env.reason);
+      }
+
+      if (onStatus) onStatus('正在请求摄像头权限...');
+      this.stream = await this._openCameraStream();
 
       this.video.srcObject = this.stream;
       await this.video.play();
 
       if (!this.landmarker) {
-        if (onStatus) onStatus('正在加载 AI 姿态识别引擎（首次需几秒，后续秒开）...');
+        // Await background preload if in progress so we never trigger duplicate 20 MB downloads!
+        if (this._preloadPromise && !this._preloadState.done) {
+          progressListener = (st) => {
+            if (onStatus && st.text) onStatus(st.text);
+          };
+          this._preloadProgressListeners.add(progressListener);
+          if (onStatus && this._preloadState.text) {
+            onStatus(this._preloadState.text);
+          } else if (onStatus) {
+            onStatus('正在下载 AI 姿态识别引擎（首次需几秒，后续秒开）...');
+          }
+          await this._preloadPromise;
+        }
+
+        if (onStatus) onStatus('正在初始化人体骨骼识别模型...');
         const wasmRoot = new URL('mediapipe/wasm', document.baseURI).href.replace(/\/$/, '');
         const modelUrl = new URL('mediapipe/pose_landmarker_lite.task', document.baseURI).href;
         const vision = await FilesetResolver.forVisionTasks(wasmRoot);
-        if (onStatus) onStatus('正在初始化人体骨骼模型...');
+
+        const buildOptions = (delegate) => ({
+          baseOptions: this._preloadedModelBytes
+            ? { modelAssetBuffer: this._preloadedModelBytes.slice(), delegate }
+            : { modelAssetPath: modelUrl, delegate },
+          runningMode: 'VIDEO',
+          numPoses: 1,
+          minPoseDetectionConfidence: 0.5,
+          minPosePresenceConfidence: 0.5,
+          minTrackingConfidence: 0.5,
+        });
+
         try {
-          this.landmarker = await PoseLandmarker.createFromOptions(vision, {
-            baseOptions: {
-              modelAssetPath: modelUrl,
-              delegate: 'GPU',
-            },
-            runningMode: 'VIDEO',
-            numPoses: 1,
-            minPoseDetectionConfidence: 0.5,
-            minPosePresenceConfidence: 0.5,
-            minTrackingConfidence: 0.5,
-          });
+          this.landmarker = await PoseLandmarker.createFromOptions(vision, buildOptions('GPU'));
         } catch {
-          this.landmarker = await PoseLandmarker.createFromOptions(vision, {
-            baseOptions: {
-              modelAssetPath: modelUrl,
-              delegate: 'CPU',
-            },
-            runningMode: 'VIDEO',
-            numPoses: 1,
-            minPoseDetectionConfidence: 0.5,
-            minPosePresenceConfidence: 0.5,
-            minTrackingConfidence: 0.5,
-          });
+          this.landmarker = await PoseLandmarker.createFromOptions(vision, buildOptions('CPU'));
         }
       }
 
@@ -217,6 +469,9 @@ export class UpperBodyPoseTracker {
       if (onStatus) onStatus(`摄像头启动失败：${this.error}`);
       return false;
     } finally {
+      if (progressListener) {
+        this._preloadProgressListeners.delete(progressListener);
+      }
       this.loading = false;
     }
   }

@@ -1,0 +1,10 @@
+{
+  "name": "戴拿奥特曼 · 3D 变身大决战",
+  "short_name": "戴拿奥特曼",
+  "description": "3D 摄像头体感奥特曼打怪兽互动游戏",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#5b9cd4",
+  "theme_color": "#0b0f1a"
+}
