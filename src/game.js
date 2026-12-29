@@ -409,6 +409,7 @@ export class UltramanGame {
         this.ui.preloadBarFill.style.width = `${Math.round(st.progress * 100)}%`;
       } else if (st.done) {
         this.ui.preloadBarFill.style.width = '100%';
+        this.voice.prefetchRemaining();
         setTimeout(() => {
           this.ui.preloadBarWrap.classList.add('hidden');
         }, 700);
@@ -484,6 +485,7 @@ export class UltramanGame {
   // Step 1 of Arcade Flow: Opening Transformation Ritual!
   startFlow() {
     this._unlockAudioOnGesture();
+    this.voice.prefetchRemaining();
     this._resetEntities();
     this.ui.startOverlay.classList.add('hidden');
     this.ui.endOverlay.classList.add('hidden');

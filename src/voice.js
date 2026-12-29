@@ -70,9 +70,11 @@ export class VoiceManager {
     this.zhVoice = null;
     this.lastSpokenId = null;
     this.lastSpokenAt = 0;
+    this._prefetchedIds = new Set();
 
     this._initTTS();
-    this._prefetchAll();
+    // Only prefetch the first 2 opening clips at startup so we don't compete with 3D model & AI pose engine!
+    this._prefetchIds(['transform_prompt', 'transform_done']);
   }
 
   _initTTS() {
@@ -92,10 +94,13 @@ export class VoiceManager {
     window.speechSynthesis.onvoiceschanged = pickVoice;
   }
 
-  // Prefetch raw MP3 bytes immediately on page load so decoding after tap is instant
-  _prefetchAll() {
+  _prefetchIds(ids) {
     if (typeof fetch === 'undefined') return;
-    Object.entries(VOICE_CLIPS).forEach(([id, cfg]) => {
+    ids.forEach((id) => {
+      if (this._prefetchedIds.has(id) || this.rawBuffers.has(id)) return;
+      const cfg = VOICE_CLIPS[id];
+      if (!cfg) return;
+      this._prefetchedIds.add(id);
       const url = resolveAssetUrl(cfg.file);
       fetch(url)
         .then((resp) => {
@@ -112,9 +117,14 @@ export class VoiceManager {
           }
         })
         .catch(() => {
-          // ignore network errors; TTS fallback stays available
+          this._prefetchedIds.delete(id);
         });
     });
+  }
+
+  // Called after pose model finishes preloading or once battle begins so voice files never block startup
+  prefetchRemaining() {
+    this._prefetchIds(Object.keys(VOICE_CLIPS));
   }
 
   // Must be called synchronously inside a user tap/click handler on iOS Safari!

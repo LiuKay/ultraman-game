@@ -1,16 +1,20 @@
-import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision';
+// Lightweight MoveNet SinglePose Lightning (uint8-quantized, ~2.2 MB) Pose Tracker
+// Runs directly on GPU WebGL (with CPU fallback) — 4.5x smaller than MediaPipe WASM!
 
-// MediaPipe Pose Landmark Indices (Upper Body)
+const ASSET_CACHE_NAME = 'ultraman-dyna-assets-v2';
+const INPUT_SIZE = 192;
+
+// MoveNet COCO 17-Keypoint Indices (Upper Body)
 const LM = {
   NOSE: 0,
-  L_SHOULDER: 11,
-  R_SHOULDER: 12,
-  L_ELBOW: 13,
-  R_ELBOW: 14,
-  L_WRIST: 15,
-  R_WRIST: 16,
-  L_HIP: 23,
-  R_HIP: 24,
+  L_SHOULDER: 5,
+  R_SHOULDER: 6,
+  L_ELBOW: 7,
+  R_ELBOW: 8,
+  L_WRIST: 9,
+  R_WRIST: 10,
+  L_HIP: 11,
+  R_HIP: 12,
 };
 
 const UPPER_CONNECTIONS = [
@@ -67,19 +71,6 @@ function normalize3(x, y, z) {
   return { x: x / len, y: y / len, z: z / len };
 }
 
-const ASSET_CACHE_NAME = 'ultraman-dyna-assets-v1';
-
-// Tiny 16-byte WebAssembly module to check SIMD support (matches MediaPipe's own wasm selector)
-function supportsWasmSimd() {
-  try {
-    return WebAssembly.validate(
-      new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11])
-    );
-  } catch {
-    return false;
-  }
-}
-
 export function diagnoseCameraEnvironment() {
   const hasMediaDevices = Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
   if (hasMediaDevices) return { supported: true, reason: null };
@@ -125,24 +116,33 @@ export class UpperBodyPoseTracker {
     this.canvas = canvasEl;
     this.ctx = canvasEl.getContext('2d');
 
-    this.landmarker = null;
+    // Offscreen 192x192 letterbox canvas for aspect-preserving, iOS-Safari-safe MoveNet input
+    this._inputCanvas = document.createElement('canvas');
+    this._inputCanvas.width = INPUT_SIZE;
+    this._inputCanvas.height = INPUT_SIZE;
+    this._inputCtx = this._inputCanvas.getContext('2d', { willReadFrequently: false });
+
+    this._tf = null;
+    this._loadGraphModel = null;
+    this.model = null;
     this.stream = null;
     this.ready = false;
     this.active = false;
     this.loading = false;
     this.error = null;
+
     this._preloadPromise = null;
-    this._preloadedModelBytes = null;
+    this._preloadedArtifacts = null; // { modelJson, weightBuffer }
     this._preloadProgressListeners = new Set();
     this._preloadState = { progress: 0, done: false, cached: false, text: '' };
 
     this.lastVideoTime = -1;
     this.lastInferenceMs = 0;
-    this.minInferenceIntervalMs = 32; // ~30 FPS pose tracking, keeping 3D at 60 FPS
+    this.minInferenceIntervalMs = 33; // ~30 FPS pose tracking, keeping 3D at 60 FPS
+    this._inferring = false;
 
     this.smoothLm = null;
-    this.smoothWorld = null;
-    this.wristHistory = []; // Rolling ~140ms history of smoothed wrists to completely eliminate single-frame jitter false punches!
+    this.wristHistory = []; // Rolling ~160ms smoothed wrist history (zero false-positive punches!)
     this.prevShoulderY = null;
 
     this.calibrated = false;
@@ -159,9 +159,9 @@ export class UpperBodyPoseTracker {
     this.punchSuppressBeamTimer = 0;
 
     this.handsHighHoldTime = 0;
-    this.oneHandHighTime = 0; // For iconic opening transformation raise-hand ritual!
+    this.oneHandHighTime = 0;
     this.barrageMode = false;
-    this.beamMode = false; // Extra-sensitive beam priority mode during 5-star beam_clash!
+    this.beamMode = false;
     this.leftPunchCooldown = 0;
     this.rightPunchCooldown = 0;
     this.leftNeedsRetract = false;
@@ -169,16 +169,20 @@ export class UpperBodyPoseTracker {
     this.jumpCooldown = 0;
     this.gestureBannerTimer = 0;
 
+    // Async one-shot trigger buffers so async WebGL inference never drops a trigger between frames
+    this._pendingPunch = null;
+    this._pendingJump = false;
+
     this.state = {
       detected: false,
       beamActive: false,
-      beamChargeProgress: 0, // 0..1 while holding steady cross-arm pose
-      punchTriggered: null, // 'left' | 'right' | null
+      beamChargeProgress: 0,
+      punchTriggered: null,
       jumpTriggered: false,
-      handsRaisedProgress: 0, // 0..1 for hands-free restart
-      transformRaiseProgress: 0, // 0..1 raising right/either hand for Dyna transformation!
+      handsRaisedProgress: 0,
+      transformRaiseProgress: 0,
       gestureLabel: '等待识别上半身...',
-      gestureAccent: 'idle', // idle | charge | beam | punch | jump
+      gestureAccent: 'idle',
       avatarPose: null,
     };
   }
@@ -205,7 +209,25 @@ export class UpperBodyPoseTracker {
     }
   }
 
-  // Silently preload MediaPipe WASM + pose model in background & persist into Cache Storage for instant repeat visits!
+  async _ensureTfRuntime() {
+    if (this._tf && this._loadGraphModel) return;
+    const [tf, converter] = await Promise.all([
+      import('@tensorflow/tfjs-core'),
+      import('@tensorflow/tfjs-converter'),
+      import('@tensorflow/tfjs-backend-webgl'),
+    ]);
+    this._tf = tf;
+    this._loadGraphModel = converter.loadGraphModel;
+    try {
+      await tf.setBackend('webgl');
+    } catch {
+      // Fallback to default registered backend if WebGL is unavailable
+    }
+    await tf.ready();
+  }
+
+  // Parallel silent preloader: downloads TF.js runtime + MoveNet Lightning uint8 (~2.2 MB)
+  // concurrently and persists into Cache Storage so repeat visits open in < 1 second!
   preload(onProgress) {
     if (onProgress) {
       this._preloadProgressListeners.add(onProgress);
@@ -213,36 +235,42 @@ export class UpperBodyPoseTracker {
     }
     if (this._preloadPromise) return this._preloadPromise;
 
-    const wasmRoot = new URL('mediapipe/wasm', document.baseURI).href.replace(/\/$/, '');
-    const modelUrl = new URL('mediapipe/pose_landmarker_lite.task', document.baseURI).href;
-    const useSimd = supportsWasmSimd();
-    const wasmJsUrl = `${wasmRoot}/${useSimd ? 'vision_wasm_internal.js' : 'vision_wasm_module_internal.js'}`;
-    const wasmBinUrl = `${wasmRoot}/${useSimd ? 'vision_wasm_internal.wasm' : 'vision_wasm_module_internal.wasm'}`;
+    const modelJsonUrl = new URL('models/movenet/model.json', document.baseURI).href;
+    const weightsUrl = new URL('models/movenet/weights-uint8.bin', document.baseURI).href;
 
     const files = [
-      { url: wasmJsUrl, approxBytes: 340 * 1024, mime: 'application/javascript', isModel: false },
-      { url: modelUrl, approxBytes: 5.5 * 1024 * 1024, mime: 'application/octet-stream', isModel: true },
-      { url: wasmBinUrl, approxBytes: 14.2 * 1024 * 1024, mime: 'application/wasm', isModel: false },
+      { url: modelJsonUrl, approxBytes: 160 * 1024, mime: 'application/json' },
+      { url: weightsUrl, approxBytes: 2327120, mime: 'application/octet-stream' },
     ];
 
     this._preloadPromise = (async () => {
       try {
+        // Start loading TF.js JS chunk in parallel with model bytes!
+        const tfPromise = this._ensureTfRuntime();
+
         const cache =
           typeof window !== 'undefined' && 'caches' in window && window.isSecureContext
             ? await window.caches.open(ASSET_CACHE_NAME).catch(() => null)
             : null;
 
-        // Fast-path: check if all 3 files are already persisted in Cache Storage!
+        // Fast-path: already cached locally on iPad/browser!
         if (cache) {
-          const matches = await Promise.all(files.map((f) => cache.match(f.url)));
-          if (matches.every(Boolean)) {
-            const modelResp = matches[1];
-            this._preloadedModelBytes = new Uint8Array(await modelResp.arrayBuffer());
+          const [cachedJson, cachedBin] = await Promise.all([
+            cache.match(modelJsonUrl),
+            cache.match(weightsUrl),
+          ]);
+          if (cachedJson && cachedBin) {
+            const [modelJson, weightBuffer] = await Promise.all([
+              cachedJson.json(),
+              cachedBin.arrayBuffer(),
+              tfPromise,
+            ]);
+            this._preloadedArtifacts = { modelJson, weightBuffer };
             this._emitPreload({
               progress: 1,
               done: true,
               cached: true,
-              text: '⚡ 体感引擎已从本机缓存就绪（无需等待，秒开！）',
+              text: '⚡ 轻量体感引擎已从本机缓存秒开就绪！',
             });
             return true;
           }
@@ -259,23 +287,22 @@ export class UpperBodyPoseTracker {
             progress: pct,
             done: false,
             cached: false,
-            text: `⚡ 后台预加载体感引擎中 ${Math.round(pct * 100)}%（首次加载会自动缓存至本机，下次秒开）`,
+            text: `⚡ 后台预加载轻量体感引擎 ${Math.round(pct * 100)}%（仅约 2.2 MB，下次秒开）`,
           });
         };
 
         reportBytes();
 
-        for (let i = 0; i < files.length; i++) {
-          const f = files[i];
+        const fetchFileWithProgress = async (idx) => {
+          const f = files[idx];
           if (cache) {
             const hit = await cache.match(f.url);
             if (hit) {
-              if (f.isModel) {
-                this._preloadedModelBytes = new Uint8Array(await hit.arrayBuffer());
-              }
-              loaded[i] = totals[i];
+              const ab = await hit.arrayBuffer();
+              loaded[idx] = ab.byteLength;
+              totals[idx] = ab.byteLength;
               reportBytes();
-              continue;
+              return ab;
             }
           }
 
@@ -283,7 +310,7 @@ export class UpperBodyPoseTracker {
           if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
 
           const headerLen = parseInt(resp.headers.get('content-length') || '0', 10);
-          if (headerLen > 0) totals[i] = headerLen;
+          if (headerLen > 0) totals[idx] = headerLen;
 
           let bytes;
           if (resp.body && resp.body.getReader) {
@@ -296,8 +323,8 @@ export class UpperBodyPoseTracker {
               if (value) {
                 chunks.push(value);
                 received += value.byteLength;
-                loaded[i] = received;
-                if (received > totals[i]) totals[i] = received;
+                loaded[idx] = received;
+                if (received > totals[idx]) totals[idx] = received;
                 reportBytes();
               }
             }
@@ -309,16 +336,11 @@ export class UpperBodyPoseTracker {
             }
           } else {
             bytes = new Uint8Array(await resp.arrayBuffer());
-            loaded[i] = bytes.byteLength;
-            totals[i] = bytes.byteLength;
+            loaded[idx] = bytes.byteLength;
+            totals[idx] = bytes.byteLength;
             reportBytes();
           }
 
-          if (f.isModel) {
-            this._preloadedModelBytes = bytes;
-          }
-
-          // Persist into Cache Storage with accurate MIME type (especially application/wasm!)
           if (cache) {
             const contentType = resp.headers.get('content-type') || f.mime;
             const cacheResp = new Response(bytes, {
@@ -330,17 +352,28 @@ export class UpperBodyPoseTracker {
             });
             await cache.put(f.url, cacheResp).catch(() => {});
           }
-        }
+
+          return bytes.buffer;
+        };
+
+        // Download model.json + weights-uint8.bin + TF.js runtime IN PARALLEL!
+        const [jsonBuf, weightBuffer] = await Promise.all([
+          fetchFileWithProgress(0),
+          fetchFileWithProgress(1),
+          tfPromise,
+        ]);
+
+        const modelJson = JSON.parse(new TextDecoder().decode(jsonBuf));
+        this._preloadedArtifacts = { modelJson, weightBuffer };
 
         this._emitPreload({
           progress: 1,
           done: true,
           cached: false,
-          text: '✅ 体感引擎预加载完成（已缓存在本机，下次打开秒开！）',
+          text: '✅ 轻量体感引擎已就绪（已缓存在本机，下次打开秒开！）',
         });
         return true;
       } catch {
-        // Non-fatal: enable() will still fetch directly if preload fails
         this._emitPreload({ progress: 0, done: false, cached: false, text: '' });
         this._preloadPromise = null;
         return false;
@@ -371,8 +404,11 @@ export class UpperBodyPoseTracker {
         return await navigator.mediaDevices.getUserMedia(constraints);
       } catch (err) {
         lastErr = err;
-        // Don't retry if user explicitly denied permission or no camera hardware exists
-        if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError' || err?.name === 'NotFoundError') {
+        if (
+          err?.name === 'NotAllowedError' ||
+          err?.name === 'PermissionDeniedError' ||
+          err?.name === 'NotFoundError'
+        ) {
           break;
         }
       }
@@ -410,55 +446,68 @@ export class UpperBodyPoseTracker {
       this.video.srcObject = this.stream;
       await this.video.play();
 
-      if (!this.landmarker) {
-        // Await background preload if in progress so we never trigger duplicate 20 MB downloads!
-        if (this._preloadPromise && !this._preloadState.done) {
+      if (!this.model) {
+        // Kick off or await parallel preload so we NEVER download model weights twice!
+        if (!this._preloadPromise) {
+          this.preload();
+        }
+        if (!this._preloadState.done) {
           progressListener = (st) => {
             if (onStatus && st.text) onStatus(st.text);
           };
           this._preloadProgressListeners.add(progressListener);
-          if (onStatus && this._preloadState.text) {
-            onStatus(this._preloadState.text);
-          } else if (onStatus) {
-            onStatus('正在下载 AI 姿态识别引擎（首次需几秒，后续秒开）...');
+          if (onStatus) {
+            onStatus(this._preloadState.text || '正在加载轻量体感模型（约 2.2 MB）...');
           }
           await this._preloadPromise;
         }
 
-        if (onStatus) onStatus('正在初始化人体骨骼识别模型...');
-        const wasmRoot = new URL('mediapipe/wasm', document.baseURI).href.replace(/\/$/, '');
-        const modelUrl = new URL('mediapipe/pose_landmarker_lite.task', document.baseURI).href;
-        const vision = await FilesetResolver.forVisionTasks(wasmRoot);
+        if (onStatus) onStatus('正在初始化 GPU 姿态识别引擎...');
+        await this._ensureTfRuntime();
 
-        const buildOptions = (delegate) => ({
-          baseOptions: this._preloadedModelBytes
-            ? { modelAssetBuffer: this._preloadedModelBytes.slice(), delegate }
-            : { modelAssetPath: modelUrl, delegate },
-          runningMode: 'VIDEO',
-          numPoses: 1,
-          minPoseDetectionConfidence: 0.5,
-          minPosePresenceConfidence: 0.5,
-          minTrackingConfidence: 0.5,
-        });
-
-        try {
-          this.landmarker = await PoseLandmarker.createFromOptions(vision, buildOptions('GPU'));
-        } catch {
-          this.landmarker = await PoseLandmarker.createFromOptions(vision, buildOptions('CPU'));
+        if (this._preloadedArtifacts) {
+          const { modelJson, weightBuffer } = this._preloadedArtifacts;
+          const weightSpecs = modelJson.weightsManifest[0].weights;
+          const ioHandler = {
+            load: async () => ({
+              modelTopology: modelJson.modelTopology,
+              format: modelJson.format,
+              generatedBy: modelJson.generatedBy,
+              convertedBy: modelJson.convertedBy,
+              signature: modelJson.signature,
+              userDefinedMetadata: modelJson.userDefinedMetadata,
+              weightSpecs,
+              weightData: weightBuffer.slice(0),
+            }),
+          };
+          this.model = await this._loadGraphModel(ioHandler);
+        } else {
+          const modelUrl = new URL('models/movenet/model.json', document.baseURI).href;
+          this.model = await this._loadGraphModel(modelUrl);
         }
+
+        // Single warmup inference to compile WebGL shaders before battle starts
+        const tf = this._tf;
+        const dummy = tf.zeros([1, INPUT_SIZE, INPUT_SIZE, 3], 'int32');
+        const warmOut = this.model.execute(dummy);
+        await warmOut.data();
+        dummy.dispose();
+        warmOut.dispose();
       }
 
       this.ready = true;
       this.active = true;
       this.calibrated = false;
       this.smoothLm = null;
-      this.smoothWorld = null;
       this.wristHistory = [];
       this.beamHoldTime = 0;
       this.beamReleaseGrace = 0;
       this.punchSuppressBeamTimer = 0;
       this.leftNeedsRetract = false;
       this.rightNeedsRetract = false;
+      this._pendingPunch = null;
+      this._pendingJump = false;
+      this._inferring = false;
       this.lastVideoTime = -1;
       this.lastInferenceMs = performance.now();
       if (onStatus) onStatus('体感捕捉已就绪');
@@ -478,6 +527,7 @@ export class UpperBodyPoseTracker {
 
   disable() {
     this.active = false;
+    this._inferring = false;
     if (this.stream) {
       this.stream.getTracks().forEach((t) => t.stop());
       this.stream = null;
@@ -490,6 +540,8 @@ export class UpperBodyPoseTracker {
     this.state.beamChargeProgress = 0;
     this.state.handsRaisedProgress = 0;
     this.state.avatarPose = null;
+    this._pendingPunch = null;
+    this._pendingJump = false;
   }
 
   calibrate() {
@@ -514,9 +566,11 @@ export class UpperBodyPoseTracker {
   }
 
   update(dt) {
-    // Reset one-shot triggers each render frame
-    this.state.punchTriggered = null;
-    this.state.jumpTriggered = false;
+    // Consume buffered one-shot triggers from async WebGL inference
+    this.state.punchTriggered = this._pendingPunch;
+    this.state.jumpTriggered = this._pendingJump;
+    this._pendingPunch = null;
+    this._pendingJump = false;
 
     if (this.leftPunchCooldown > 0) this.leftPunchCooldown -= dt;
     if (this.rightPunchCooldown > 0) this.rightPunchCooldown -= dt;
@@ -524,49 +578,82 @@ export class UpperBodyPoseTracker {
     if (this.punchSuppressBeamTimer > 0) this.punchSuppressBeamTimer -= dt;
     if (this.gestureBannerTimer > 0) this.gestureBannerTimer -= dt;
 
-    if (!this.active || !this.landmarker || this.video.readyState < 2) {
+    if (!this.active || !this.model || !this._tf || this.video.readyState < 2) {
       return this.state;
     }
 
     const nowMs = performance.now();
     if (
+      !this._inferring &&
       this.video.currentTime !== this.lastVideoTime &&
       nowMs - this.lastInferenceMs >= this.minInferenceIntervalMs
     ) {
       const frameDt = Math.max(0.016, Math.min(0.12, (nowMs - this.lastInferenceMs) / 1000));
       this.lastVideoTime = this.video.currentTime;
       this.lastInferenceMs = nowMs;
-
-      const result = this.landmarker.detectForVideo(this.video, nowMs);
-      if (result.landmarks && result.landmarks.length > 0) {
-        const worldLm =
-          result.worldLandmarks && result.worldLandmarks.length > 0 ? result.worldLandmarks[0] : null;
-        this._processLandmarks(result.landmarks[0], worldLm, frameDt);
-      } else {
-        this.state.detected = false;
-        this.state.beamActive = false;
-        this.state.beamChargeProgress = 0;
-        this.state.handsRaisedProgress = 0;
-        this.beamHoldTime = 0;
-        this.handsHighHoldTime = 0;
-        this.wristHistory = [];
-        this.state.avatarPose = null;
-        this.state.gestureLabel = '未检测到上半身 · 请面对摄像头';
-        this.state.gestureAccent = 'idle';
-      }
-
-      this._drawVisorOverlay();
+      this._runInferenceAsync(frameDt);
     }
 
     return this.state;
   }
 
-  _processLandmarks(raw, worldRaw, frameDt) {
+  async _runInferenceAsync(frameDt) {
+    if (this._inferring || !this.active || !this.model || !this._tf) return;
+    this._inferring = true;
+
+    try {
+      const vw = this.video.videoWidth || 640;
+      const vh = this.video.videoHeight || 480;
+      const side = Math.max(vw, vh);
+      const scale = INPUT_SIZE / side;
+      const dw = vw * scale;
+      const dh = vh * scale;
+      const dx = (INPUT_SIZE - dw) * 0.5;
+      const dy = (INPUT_SIZE - dh) * 0.5;
+
+      // Aspect-preserving letterbox draw onto 192x192 offscreen canvas (respects iOS Safari orientation!)
+      const ictx = this._inputCtx;
+      ictx.fillStyle = '#000';
+      ictx.fillRect(0, 0, INPUT_SIZE, INPUT_SIZE);
+      ictx.drawImage(this.video, dx, dy, dw, dh);
+
+      const tf = this._tf;
+      const outTensor = tf.tidy(() => {
+        const img = tf.browser.fromPixels(this._inputCanvas);
+        const batched = tf.expandDims(tf.cast(img, 'int32'), 0);
+        return this.model.execute(batched);
+      });
+
+      const rawData = await outTensor.data();
+      outTensor.dispose();
+
+      if (!this.active) return;
+
+      // Convert MoveNet [1, 1, 17, 3] (y, x, score) back from letterboxed 192x192 to original video [0..1]
+      const keypoints = new Array(17);
+      for (let i = 0; i < 17; i++) {
+        const ky = rawData[i * 3];
+        const kx = rawData[i * 3 + 1];
+        const score = rawData[i * 3 + 2];
+        const vx = clamp((kx * INPUT_SIZE - dx) / dw, 0, 1);
+        const vy = clamp((ky * INPUT_SIZE - dy) / dh, 0, 1);
+        keypoints[i] = { x: vx, y: vy, score };
+      }
+
+      this._processLandmarks(keypoints, frameDt);
+      this._drawVisorOverlay();
+    } catch {
+      // Non-fatal frame error; skip frame cleanly
+    } finally {
+      this._inferring = false;
+    }
+  }
+
+  _processLandmarks(raw, frameDt) {
     const mirrored = raw.map((pt) => ({
       mx: 1 - pt.x,
       my: pt.y,
-      mz: pt.z,
-      vis: pt.visibility ?? 1,
+      vis: pt.score ?? 0,
     }));
 
     if (!this.smoothLm) {
@@ -576,26 +663,10 @@ export class UpperBodyPoseTracker {
         const s = this.smoothLm[i];
         const m = mirrored[i];
         const delta = Math.hypot(m.mx - s.mx, m.my - s.my);
-        const alpha = clamp(0.28 + delta * 3.8, 0.28, 0.65);
+        const alpha = clamp(0.32 + delta * 3.8, 0.32, 0.68);
         s.mx += (m.mx - s.mx) * alpha;
         s.my += (m.my - s.my) * alpha;
-        s.mz += (m.mz - s.mz) * alpha;
-        s.vis = m.vis;
-      }
-    }
-
-    // Smooth 3D worldLandmarks as well so depth jitter NEVER causes phantom punches!
-    if (worldRaw) {
-      if (!this.smoothWorld) {
-        this.smoothWorld = worldRaw.map((p) => ({ x: p.x, y: p.y, z: p.z }));
-      } else {
-        for (let i = 0; i < worldRaw.length; i++) {
-          const swP = this.smoothWorld[i];
-          const wP = worldRaw[i];
-          swP.x += (wP.x - swP.x) * 0.35;
-          swP.y += (wP.y - swP.y) * 0.35;
-          swP.z += (wP.z - swP.z) * 0.35;
-        }
+        s.vis = s.vis * 0.35 + m.vis * 0.65;
       }
     }
 
@@ -608,10 +679,17 @@ export class UpperBodyPoseTracker {
     const lw = lm[LM.L_WRIST];
     const rw = lm[LM.R_WRIST];
 
-    if ((ls.vis < 0.4 && rs.vis < 0.4) || dist2D(ls, rs) < 0.05) {
+    if ((ls.vis < 0.25 && rs.vis < 0.25) || dist2D(ls, rs) < 0.05) {
       this.state.detected = false;
+      this.state.beamActive = false;
+      this.state.beamChargeProgress = 0;
+      this.state.handsRaisedProgress = 0;
+      this.beamHoldTime = 0;
+      this.handsHighHoldTime = 0;
       this.wristHistory = [];
+      this.state.avatarPose = null;
       this.state.gestureLabel = '请让双肩进入镜头范围';
+      this.state.gestureAccent = 'idle';
       return;
     }
 
@@ -628,7 +706,7 @@ export class UpperBodyPoseTracker {
       this.calibrated = true;
     }
 
-    // Record smoothed wrist snapshot into rolling ~150ms history window
+    // Record smoothed wrist snapshot into rolling ~160ms history window
     const nowSec = performance.now() / 1000;
     const snap = {
       t: nowSec,
@@ -636,36 +714,31 @@ export class UpperBodyPoseTracker {
         mx: lw.mx,
         my: lw.my,
         ext: Math.hypot(lw.mx - ls.mx, lw.my - ls.my) / sw,
-        fwdM: this.smoothWorld ? this.smoothWorld[LM.L_SHOULDER].z - this.smoothWorld[LM.L_WRIST].z : 0,
         vis: lw.vis,
       },
       r: {
         mx: rw.mx,
         my: rw.my,
         ext: Math.hypot(rw.mx - rs.mx, rw.my - rs.my) / sw,
-        fwdM: this.smoothWorld ? this.smoothWorld[LM.R_SHOULDER].z - this.smoothWorld[LM.R_WRIST].z : 0,
         vis: rw.vis,
       },
     };
     this.wristHistory.push(snap);
-    // Keep last ~0.22s of history
     while (this.wristHistory.length > 8 && nowSec - this.wristHistory[0].t > 0.22) {
       this.wristHistory.shift();
     }
 
-    // Measure smoothed wrist speed over the recent window (immune to 1-frame webcam jitter!)
     const prevSnap = this.wristHistory.length >= 2 ? this.wristHistory[this.wristHistory.length - 2] : snap;
     const oldSnap = this.wristHistory[0];
     const recentDt = Math.max(0.02, snap.t - prevSnap.t);
-    const windowDt = Math.max(0.04, snap.t - oldSnap.t);
 
     const leftSpeedNorm = Math.hypot(snap.l.mx - prevSnap.l.mx, snap.l.my - prevSnap.l.my) / (recentDt * sw);
     const rightSpeedNorm = Math.hypot(snap.r.mx - prevSnap.r.mx, snap.r.my - prevSnap.r.my) / (recentDt * sw);
 
     // --- 1. Transform Raise-Hand Ritual + Jump & Hands-Free Restart Gesture ---
     const oneHandHigh =
-      (lw.my < nose.my - 0.1 * sw && lw.vis > 0.5) ||
-      (rw.my < nose.my - 0.1 * sw && rw.vis > 0.5);
+      (lw.my < nose.my - 0.08 * sw && lw.vis > 0.3) ||
+      (rw.my < nose.my - 0.08 * sw && rw.vis > 0.3);
     if (oneHandHigh) {
       this.oneHandHighTime += frameDt;
     } else {
@@ -674,10 +747,10 @@ export class UpperBodyPoseTracker {
     this.state.transformRaiseProgress = clamp(this.oneHandHighTime / 0.85, 0, 1);
 
     const handsHigh =
-      lw.my < nose.my - 0.16 * sw &&
-      rw.my < nose.my - 0.16 * sw &&
-      lw.vis > 0.55 &&
-      rw.vis > 0.55;
+      lw.my < nose.my - 0.14 * sw &&
+      rw.my < nose.my - 0.14 * sw &&
+      lw.vis > 0.32 &&
+      rw.vis > 0.32;
 
     if (handsHigh) {
       this.handsHighHoldTime += frameDt;
@@ -690,22 +763,21 @@ export class UpperBodyPoseTracker {
       this.prevShoulderY !== null ? (this.prevShoulderY - shoulderY) / frameDt : 0;
     const bodyHop =
       !this.state.beamActive &&
-      shoulderY < this.calib.shoulderY - 0.36 * sw &&
-      shoulderRiseVel > 0.5;
+      shoulderY < this.calib.shoulderY - 0.34 * sw &&
+      shoulderRiseVel > 0.48;
 
     if ((handsHigh || bodyHop) && this.jumpCooldown <= 0 && !this.state.beamActive) {
-      this.state.jumpTriggered = true;
+      this._pendingJump = true;
       this.jumpCooldown = 0.78;
       this._setBanner(handsHigh ? '🦘 双手高举 · 跳跃！' : '🦘 起跳躲避！', 'jump', 0.55);
     }
 
     // --- 2. RESPONSIVE SOLGENT BEAM POSE GEOMETRY (Evaluated first so entering L/X-pose never misfires as a punch!) ---
-    // Note: When crossing forearms in front of chest, one wrist is often occluded by the other arm,
-    // so MediaPipe wrist visibility drops to ~0.2-0.45. Rely on elbows + relaxed wrist visibility!
-    const elbowsTracked = le.vis > 0.3 && re.vis > 0.3;
+    const elbowsTracked = le.vis > 0.22 && re.vis > 0.22;
     const wristsVisOk =
-      (lw.vis > 0.16 && rw.vis > 0.16) &&
-      (lw.vis > 0.35 || rw.vis > 0.35 || elbowsTracked);
+      lw.vis > 0.14 &&
+      rw.vis > 0.14 &&
+      (lw.vis > 0.26 || rw.vis > 0.26 || elbowsTracked);
 
     // Allow the upright hand in classic Ultraman L-pose to reach forehead/above-nose height (as long as NOT both hands overhead!)
     const wristsInBeamZone =
@@ -722,10 +794,9 @@ export class UpperBodyPoseTracker {
     const forearmsCrossed =
       forearmDist < crossTol * sw ||
       wristDist < (this.beamMode ? 0.78 : 0.64) * sw ||
-      // Left wrist crossed over past/onto right wrist in chest zone (mirrored: ls.mx < rs.mx)
       (lw.mx > rw.mx - 0.14 * sw && Math.abs(lw.my - rw.my) < 0.78 * sw);
 
-    // Classic Ultraman / Dyna Solgent Beam L-pose (either arm vertical, other arm horizontal across chest/elbow)
+    // Classic Ultraman / Dyna Solgent Beam L-pose
     const rightVert = re.my - rw.my > 0.14 * sw && Math.abs(rw.mx - re.mx) < 0.72 * sw;
     const leftVert = le.my - lw.my > 0.14 * sw && Math.abs(lw.mx - le.mx) < 0.72 * sw;
     const lProx = this.beamMode ? 1.05 : 0.9;
@@ -739,7 +810,6 @@ export class UpperBodyPoseTracker {
           dist2D(rw, lw) < lProx * sw ||
           Math.abs(rw.mx - centerX) < 0.48 * sw));
 
-    // Also accept compact chest-center T/X guard when both wrists are gathered in front of chest
     const wristsAtChestCenter =
       Math.abs(lw.mx - centerX) < 0.46 * sw &&
       Math.abs(rw.mx - centerX) < 0.46 * sw &&
@@ -749,54 +819,45 @@ export class UpperBodyPoseTracker {
 
     const beamPoseGeometry = wristsInBeamZone && (forearmsCrossed || lPoseCompact || wristsAtChestCenter);
 
-    // --- 3. ZERO-FALSE-POSITIVE PUNCH DETECTION (Multi-frame smoothed displacement + extension!) ---
-    // Clear retract latch once arm settles or pulls back
-    if (snap.l.fwdM < 0.22 && leftSpeedNorm < 0.9) this.leftNeedsRetract = false;
-    if (snap.r.fwdM < 0.22 && rightSpeedNorm < 0.9) this.rightNeedsRetract = false;
+    // --- 3. ZERO-FALSE-POSITIVE PUNCH DETECTION (Multi-frame smoothed 2D displacement + arm extension!) ---
+    if (snap.l.ext < 0.78 && leftSpeedNorm < 0.9) this.leftNeedsRetract = false;
+    if (snap.r.ext < 0.78 && rightSpeedNorm < 0.9) this.rightNeedsRetract = false;
 
-    // Skip punch checks during beam_clash or while already forming the cross-arm/L-pose!
     if (!this.beamMode && !beamPoseGeometry && !this.state.beamActive && !handsHigh && this.wristHistory.length >= 4) {
-      const checkDeliberatePunch = (sideKey, cur, old, elbowLm, shoulderLm, speedNorm, cooldown, needsRetract) => {
+      const checkDeliberatePunch = (cur, old, elbowLm, shoulderLm, speedNorm, cooldown, needsRetract) => {
         if (cooldown > 0 || needsRetract) return false;
-        // Require confident tracking on wrist, elbow, and shoulder (no occluded phantom triggers!)
-        if (cur.vis < 0.65 || old.vis < 0.55 || elbowLm.vis < 0.55 || shoulderLm.vis < 0.55) {
+        if (cur.vis < 0.36 || old.vis < 0.28 || elbowLm.vis < 0.28 || shoulderLm.vis < 0.28) {
           return false;
         }
         // Hand must be actively raised in combat zone (not hanging at sides or resting on desk!)
-        if (cur.my > shoulderY + 0.58 * sw) return false;
+        if (cur.my > shoulderY + 0.62 * sw) return false;
 
-        // Multi-frame smoothed 2D displacement & extension change over ~140ms
         const disp2DNorm = Math.hypot(cur.mx - old.mx, cur.my - old.my) / sw;
         const extDelta = cur.ext - old.ext;
-        const fwdDeltaM = cur.fwdM - old.fwdM;
-        const fwdVelMps = fwdDeltaM / windowDt;
 
-        // Slightly snappier during barrage/boulder waves while STILL immune to stationary jitter!
-        const minDisp = this.barrageMode ? 0.34 : 0.44;
-        const minSpeed = this.barrageMode ? 1.45 : 1.85;
-        const minFwdDelta = this.barrageMode ? 0.11 : 0.14;
+        const minDisp = this.barrageMode ? 0.29 : 0.38;
+        const minSpeed = this.barrageMode ? 1.35 : 1.7;
 
-        // Condition A: Clear deliberate forward punch toward camera (smoothed 3D depth thrust!)
-        const clearForwardPunch =
-          cur.fwdM > 0.26 &&
-          fwdDeltaM > minFwdDelta &&
-          fwdVelMps > (this.barrageMode ? 0.72 : 0.85);
-
-        // Condition B: Clear big energetic outward/cross arm swing!
-        const clearBigSwing =
+        // Deliberate outward/upward/cross punch swing
+        const clearSwing =
           disp2DNorm > minDisp &&
           speedNorm > minSpeed &&
-          cur.ext > 0.86 &&
-          extDelta > 0.12;
+          cur.ext > 0.74 &&
+          extDelta > 0.08;
 
-        return clearForwardPunch || clearBigSwing;
+        // Crisp forward/rapid jab surge (even when punching toward camera with moderate 2D extension)
+        const clearRapidJab =
+          disp2DNorm > (this.barrageMode ? 0.34 : 0.44) &&
+          speedNorm > (this.barrageMode ? 1.85 : 2.3) &&
+          cur.ext > 0.52;
+
+        return clearSwing || clearRapidJab;
       };
 
-      const punchCd = this.barrageMode ? 0.34 : 0.5;
+      const punchCd = this.barrageMode ? 0.34 : 0.48;
 
       if (
         checkDeliberatePunch(
-          'l',
           snap.l,
           oldSnap.l,
           le,
@@ -806,7 +867,7 @@ export class UpperBodyPoseTracker {
           this.leftNeedsRetract
         )
       ) {
-        this.state.punchTriggered = 'left';
+        this._pendingPunch = 'left';
         this.leftPunchCooldown = punchCd;
         this.leftNeedsRetract = !this.barrageMode;
         this.punchSuppressBeamTimer = 0.42;
@@ -814,7 +875,6 @@ export class UpperBodyPoseTracker {
         this._setBanner('🥊 左重拳光波！', 'punch', 0.42);
       } else if (
         checkDeliberatePunch(
-          'r',
           snap.r,
           oldSnap.r,
           re,
@@ -824,7 +884,7 @@ export class UpperBodyPoseTracker {
           this.rightNeedsRetract
         )
       ) {
-        this.state.punchTriggered = 'right';
+        this._pendingPunch = 'right';
         this.rightPunchCooldown = punchCd;
         this.rightNeedsRetract = !this.barrageMode;
         this.punchSuppressBeamTimer = 0.42;
@@ -845,7 +905,6 @@ export class UpperBodyPoseTracker {
       } else if (handsAreStill) {
         this.beamHoldTime = Math.min(requiredHold, this.beamHoldTime + frameDt);
       } else {
-        // Gentle decay when adjusting pose slightly instead of wiping progress!
         this.beamHoldTime = Math.max(0, this.beamHoldTime - frameDt * 0.45);
       }
     } else {
@@ -875,11 +934,11 @@ export class UpperBodyPoseTracker {
       this.state.gestureAccent = 'idle';
     }
 
-    // --- 4. Real-Time 3D Arm Directions & Joint Angles for Ultraman Dyna Mirroring ---
-    this.state.avatarPose = this._computeAvatarPose(lm, this.smoothWorld, sw);
+    // --- 5. Real-Time 3D Arm Directions & Joint Angles for Ultraman Dyna Mirroring ---
+    this.state.avatarPose = this._computeAvatarPose(lm, sw);
   }
 
-  _computeAvatarPose(lm, worldRaw, sw) {
+  _computeAvatarPose(lm, sw) {
     const nose = lm[LM.NOSE];
     const ls = lm[LM.L_SHOULDER];
     const rs = lm[LM.R_SHOULDER];
@@ -891,42 +950,28 @@ export class UpperBodyPoseTracker {
     const shoulderMidX = (ls.mx + rs.mx) * 0.5;
     const shoulderAngle = Math.atan2(rs.my - ls.my, rs.mx - ls.mx);
 
-    // Build true 3D character-local direction vectors (+X screen-left, +Y up, +Z forward toward Kaiju)
-    // for the rigged .glb skeleton (aimRigLimb)!
-    const getLocalDir = (a2D, b2D, aIdx, bIdx) => {
-      if (worldRaw) {
-        const aW = worldRaw[aIdx];
-        const bW = worldRaw[bIdx];
-        // In MediaPipe worldLandmarks: +x is viewer-right (mirror -> +X = screen-left means +dx),
-        // wait: raw camera has person's LEFT on image right (+x). Wait: let's match mirrored 2D!
-        // b2D.mx - a2D.mx > 0 means screen-RIGHT => Ultraman local -X!
-        // b2D.my - a2D.my > 0 means screen-DOWN  => Ultraman local -Y!
-        // bW.z - aW.z < 0 means FORWARD toward camera => Ultraman local +Z!
-        const dx = -(b2D.mx - a2D.mx) / sw;
-        const dy = -(b2D.my - a2D.my) / sw;
-        const dz = -(bW.z - aW.z) * 3.2; // amplified slightly for lively forward reach!
-        return normalize3(dx, dy, dz);
-      }
+    // Estimate lively forward reach (+Z toward Kaiju) from 2D limb foreshortening
+    const getLocalDir = (a2D, b2D) => {
       const dx = -(b2D.mx - a2D.mx) / sw;
       const dy = -(b2D.my - a2D.my) / sw;
-      const dz = -(b2D.mz - a2D.mz) / sw;
+      const len2d = Math.hypot(dx, dy);
+      const naturalLen = 0.85;
+      const foreshorten = Math.sqrt(Math.max(0, naturalLen * naturalLen - len2d * len2d));
+      const dz = 0.22 + foreshorten * 0.7;
       return normalize3(dx, dy, dz);
     };
 
-    // Also compute Euler angles for built-in fallback Ultraman
-    const solveArmEuler = (screenSide, localSide, shoulder, elbow, wrist, sIdx, eIdx) => {
+    const solveArmEuler = (screenSide, localSide, shoulder, elbow, wrist) => {
       const dxOut = screenSide * (elbow.mx - shoulder.mx);
       const dyDown = elbow.my - shoulder.my;
-      let dzForward = (shoulder.mz - elbow.mz) * 1.3;
-      if (worldRaw) {
-        dzForward = (worldRaw[sIdx].z - worldRaw[eIdx].z) * 1.5;
-      }
+      const len2d = Math.hypot(elbow.mx - shoulder.mx, dyDown) / sw;
+      const dzForward = Math.max(0, 0.82 - len2d) * 1.1;
 
       const sideLift = Math.atan2(Math.max(-0.25 * sw, dxOut), dyDown);
       const forwardPitch = clamp(
-        Math.atan2(Math.max(0, dzForward), Math.max(0.08 * sw, Math.abs(dyDown))) * 1.25,
+        Math.atan2(Math.max(0, dzForward), Math.max(0.08, Math.abs(dyDown) / sw)) * 0.9,
         0,
-        1.6
+        1.5
       );
 
       const shoulderRotX = -forwardPitch - (dyDown < 0 ? 0.3 : 0);
@@ -957,19 +1002,16 @@ export class UpperBodyPoseTracker {
     return {
       torsoZ: clamp(shoulderAngle * 0.75, -0.28, 0.28),
       headY: clamp(-((nose.mx - shoulderMidX) / sw) * 1.15, -0.5, 0.5),
-      // True 3D model-space unit vectors for rigged .glb Ultraman Dyna!
-      leftUpperDir: getLocalDir(ls, le, LM.L_SHOULDER, LM.L_ELBOW),
-      leftLowerDir: getLocalDir(le, lw, LM.L_ELBOW, LM.L_WRIST),
-      rightUpperDir: getLocalDir(rs, re, LM.R_SHOULDER, LM.R_ELBOW),
-      rightLowerDir: getLocalDir(re, rw, LM.R_ELBOW, LM.R_WRIST),
-      // Euler fallback for built-in procedural Dyna
-      localPosXArm: solveArmEuler(-1, 1, ls, le, lw, LM.L_SHOULDER, LM.L_ELBOW),
-      localNegXArm: solveArmEuler(1, -1, rs, re, rw, LM.R_SHOULDER, LM.R_ELBOW),
+      leftUpperDir: getLocalDir(ls, le),
+      leftLowerDir: getLocalDir(le, lw),
+      rightUpperDir: getLocalDir(rs, re),
+      rightLowerDir: getLocalDir(re, rw),
+      localPosXArm: solveArmEuler(-1, 1, ls, le, lw),
+      localNegXArm: solveArmEuler(1, -1, rs, re, rw),
     };
   }
 
   _drawVisorOverlay() {
-    // Match canvas aspect ratio to live camera stream (handles portrait iPad/phone front cameras cleanly!)
     if (this.video.videoWidth > 0 && this.video.videoHeight > 0) {
       const isPortraitCam = this.video.videoHeight > this.video.videoWidth;
       const targetW = isPortraitCam ? 168 : 240;
@@ -985,7 +1027,6 @@ export class UpperBodyPoseTracker {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, w, h);
 
-    // Draw mirrored webcam feed
     ctx.save();
     ctx.translate(w, 0);
     ctx.scale(-1, 1);
@@ -1007,21 +1048,19 @@ export class UpperBodyPoseTracker {
                 ? '#6dff8b'
                 : '#56d8ff';
 
-      // Draw upper-body skeleton bones
       ctx.strokeStyle = accentColor;
       ctx.lineWidth = this.state.beamActive ? 4.2 : 2.8;
       ctx.lineCap = 'round';
       for (const [i, j] of UPPER_CONNECTIONS) {
         const a = this.smoothLm[i];
         const b = this.smoothLm[j];
-        if (a.vis < 0.3 || b.vis < 0.3) continue;
+        if (a.vis < 0.2 || b.vis < 0.2) continue;
         ctx.beginPath();
         ctx.moveTo(a.mx * w, a.my * h);
         ctx.lineTo(b.mx * w, b.my * h);
         ctx.stroke();
       }
 
-      // Cross-point flare while charging OR firing Solgent Beam
       if (this.state.beamChargeProgress > 0.1) {
         const lw = this.smoothLm[LM.L_WRIST];
         const rw = this.smoothLm[LM.R_WRIST];
@@ -1049,7 +1088,7 @@ export class UpperBodyPoseTracker {
       ];
       for (const idx of keyIndices) {
         const pt = this.smoothLm[idx];
-        if (pt.vis < 0.3) continue;
+        if (pt.vis < 0.2) continue;
         const isWrist = idx === LM.L_WRIST || idx === LM.R_WRIST;
         ctx.fillStyle = isWrist ? '#ffffff' : accentColor;
         ctx.beginPath();
@@ -1058,7 +1097,6 @@ export class UpperBodyPoseTracker {
       }
     }
 
-    // Bottom Stationary Beam Charge Progress Bar (replaces old left/right steering bar!)
     if (this.state.beamChargeProgress > 0.02) {
       const barY = h - 10;
       const barW = w - 24;

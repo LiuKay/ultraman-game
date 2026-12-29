@@ -1,6 +1,6 @@
-const CACHE_NAME = 'ultraman-dyna-assets-v1';
+const CACHE_NAME = 'ultraman-dyna-assets-v2';
 
-const IMMUTABLE_PREFIXES = ['/mediapipe/', '/models/', '/audio/', '/assets/'];
+const IMMUTABLE_PREFIXES = ['/models/', '/audio/', '/assets/'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
