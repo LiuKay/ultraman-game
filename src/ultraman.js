@@ -6,6 +6,7 @@ import {
   createSculptedDynaTorsoGeo,
   createSculptedLimbGeo,
 } from './dynaPBR.js';
+import { fetchAssetArrayBuffer } from './assetUrls.js';
 import { aimRigLimb, loadCustomUltramanGLB, rotateRigBone } from './glbAvatar.js';
 
 function createDynaEyeTexture() {
@@ -95,14 +96,14 @@ export class Ultraman {
 
   async _tryAutoloadLocalGLB() {
     try {
-      const modelUrl = new URL('models/ultraman-dyna.glb', document.baseURI).href;
-      const resp = await fetch(modelUrl, { method: 'HEAD' });
-      if (resp.ok) {
-        const contentType = resp.headers.get('content-type') || '';
-        // Vite returns index.html (text/html) for missing files in SPA fallback
-        if (!contentType.includes('text/html')) {
-          await this.loadGLBFromUrl(modelUrl);
-        }
+      const { buffer } = await fetchAssetArrayBuffer('models/ultraman-dyna.glb', {
+        mime: 'model/gltf-binary',
+      });
+      const blobUrl = URL.createObjectURL(new Blob([buffer], { type: 'model/gltf-binary' }));
+      try {
+        await this.loadGLBFromUrl(blobUrl);
+      } finally {
+        URL.revokeObjectURL(blobUrl);
       }
     } catch {
       // No local override file present; use high-poly sculpted built-in Ultraman Dyna

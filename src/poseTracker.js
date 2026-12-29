@@ -1,7 +1,7 @@
 // Lightweight MoveNet SinglePose Lightning v4 (official float16, ~4.4 MB — 2.2x smaller than MediaPipe!)
-// Runs directly on GPU WebGL (with CPU fallback)
+// Runs directly on GPU WebGL (with CPU fallback) and accelerates downloads via China CDN mirrors.
+import { ASSET_CACHE_NAME, fetchAssetArrayBuffer, getCanonicalAssetUrl } from './assetUrls.js';
 
-const ASSET_CACHE_NAME = 'ultraman-dyna-assets-v3';
 const INPUT_SIZE = 192;
 
 // MoveNet COCO 17-Keypoint Indices (Upper Body)
@@ -228,7 +228,7 @@ export class UpperBodyPoseTracker {
   }
 
   // Parallel silent preloader: downloads TF.js runtime + official MoveNet Lightning v4 (~4.4 MB)
-  // concurrently and persists into Cache Storage so repeat visits open in < 1 second!
+  // concurrently via China CDN mirrors (with Cloudflare fallback) & caches locally for instant repeat visits!
   preload(onProgress) {
     if (onProgress) {
       this._preloadProgressListeners.add(onProgress);
@@ -236,14 +236,10 @@ export class UpperBodyPoseTracker {
     }
     if (this._preloadPromise) return this._preloadPromise;
 
-    const modelJsonUrl = new URL('models/movenet-v4/model.json', document.baseURI).href;
-    const shard1Url = new URL('models/movenet-v4/group1-shard1of2.bin', document.baseURI).href;
-    const shard2Url = new URL('models/movenet-v4/group1-shard2of2.bin', document.baseURI).href;
-
     const files = [
-      { url: modelJsonUrl, approxBytes: 168 * 1024, mime: 'application/json' },
-      { url: shard1Url, approxBytes: 4194304, mime: 'application/octet-stream' },
-      { url: shard2Url, approxBytes: 455912, mime: 'application/octet-stream' },
+      { relPath: 'models/movenet-v4/model.json', approxBytes: 168 * 1024, mime: 'application/json' },
+      { relPath: 'models/movenet-v4/group1-shard1of2.bin', approxBytes: 4194304, mime: 'application/octet-stream' },
+      { relPath: 'models/movenet-v4/group1-shard2of2.bin', approxBytes: 455912, mime: 'application/octet-stream' },
     ];
 
     const concatBuffers = (buffers) => {
@@ -268,11 +264,10 @@ export class UpperBodyPoseTracker {
 
         // Fast-path: already cached locally on iPad/browser!
         if (cache) {
-          const [cachedJson, cachedS1, cachedS2] = await Promise.all([
-            cache.match(modelJsonUrl),
-            cache.match(shard1Url),
-            cache.match(shard2Url),
-          ]);
+          const canonicalUrls = files.map((f) => getCanonicalAssetUrl(f.relPath));
+          const [cachedJson, cachedS1, cachedS2] = await Promise.all(
+            canonicalUrls.map((u) => cache.match(u))
+          );
           if (cachedJson && cachedS1 && cachedS2) {
             const [modelJson, b1, b2] = await Promise.all([
               cachedJson.json(),
@@ -293,6 +288,7 @@ export class UpperBodyPoseTracker {
 
         const totals = files.map((f) => f.approxBytes);
         const loaded = files.map(() => 0);
+        let activeSource = '加速节点';
 
         const reportBytes = () => {
           const sumLoaded = loaded.reduce((a, b) => a + b, 0);
@@ -302,90 +298,43 @@ export class UpperBodyPoseTracker {
             progress: pct,
             done: false,
             cached: false,
-            text: `⚡ 后台预加载轻量体感引擎 ${Math.round(pct * 100)}%（约 4.4 MB，下次打开秒开）`,
+            text: `⚡ 后台预加载轻量体感引擎 ${Math.round(pct * 100)}%（${activeSource} · 下次秒开）`,
           });
         };
 
         reportBytes();
 
-        const fetchFileWithProgress = async (idx) => {
+        const downloadOne = (idx) => {
           const f = files[idx];
-          if (cache) {
-            const hit = await cache.match(f.url);
-            if (hit) {
-              const ab = await hit.arrayBuffer();
-              loaded[idx] = ab.byteLength;
-              totals[idx] = ab.byteLength;
+          return fetchAssetArrayBuffer(f.relPath, {
+            mime: f.mime,
+            onProgress: (recv, tot, label) => {
+              loaded[idx] = recv;
+              if (tot > totals[idx]) totals[idx] = tot;
+              if (label && label !== '本机缓存') activeSource = label;
               reportBytes();
-              return ab;
-            }
-          }
-
-          const resp = await fetch(f.url, { cache: 'force-cache' });
-          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-
-          const headerLen = parseInt(resp.headers.get('content-length') || '0', 10);
-          if (headerLen > 0) totals[idx] = headerLen;
-
-          let bytes;
-          if (resp.body && resp.body.getReader) {
-            const reader = resp.body.getReader();
-            const chunks = [];
-            let received = 0;
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              if (value) {
-                chunks.push(value);
-                received += value.byteLength;
-                loaded[idx] = received;
-                if (received > totals[idx]) totals[idx] = received;
-                reportBytes();
-              }
-            }
-            bytes = new Uint8Array(received);
-            let offset = 0;
-            for (const chunk of chunks) {
-              bytes.set(chunk, offset);
-              offset += chunk.byteLength;
-            }
-          } else {
-            bytes = new Uint8Array(await resp.arrayBuffer());
-            loaded[idx] = bytes.byteLength;
-            totals[idx] = bytes.byteLength;
-            reportBytes();
-          }
-
-          if (cache) {
-            const contentType = resp.headers.get('content-type') || f.mime;
-            const cacheResp = new Response(bytes, {
-              status: 200,
-              headers: {
-                'Content-Type': contentType,
-                'Cache-Control': 'public, max-age=31536000, immutable',
-              },
-            });
-            await cache.put(f.url, cacheResp).catch(() => {});
-          }
-
-          return bytes.buffer;
+            },
+          });
         };
 
-        // Download model.json + both shards + TF.js runtime IN PARALLEL!
-        const [jsonBuf, b1, b2] = await Promise.all([
-          fetchFileWithProgress(0),
-          fetchFileWithProgress(1),
-          fetchFileWithProgress(2),
+        // Download model.json + both shards + TF.js runtime IN PARALLEL via fastest CDN mirror!
+        const [rJson, rS1, rS2] = await Promise.all([
+          downloadOne(0),
+          downloadOne(1),
+          downloadOne(2),
           tfPromise,
         ]);
 
-        const modelJson = JSON.parse(new TextDecoder().decode(jsonBuf));
-        this._preloadedArtifacts = { modelJson, weightBuffer: concatBuffers([b1, b2]) };
+        const modelJson = JSON.parse(new TextDecoder().decode(rJson.buffer));
+        this._preloadedArtifacts = {
+          modelJson,
+          weightBuffer: concatBuffers([rS1.buffer, rS2.buffer]),
+        };
 
         this._emitPreload({
           progress: 1,
           done: true,
-          cached: false,
+          cached: rS1.fromCache && rS2.fromCache,
           text: '✅ 轻量体感引擎已就绪（已缓存在本机，下次打开秒开！）',
         });
         return true;

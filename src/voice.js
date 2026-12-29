@@ -3,8 +3,10 @@
 // guaranteeing 100% reliable voice playback across iPad/iPhone Safari, Android, and Desktop,
 // with automatic fallback to HTMLAudio / Chinese Web Speech TTS if needed.
 
+import { fetchAssetArrayBuffer, getCanonicalAssetUrl } from './assetUrls.js';
+
 function resolveAssetUrl(relPath) {
-  return new URL(relPath, document.baseURI).href;
+  return getCanonicalAssetUrl(relPath);
 }
 
 export const VOICE_CLIPS = {
@@ -101,16 +103,10 @@ export class VoiceManager {
       const cfg = VOICE_CLIPS[id];
       if (!cfg) return;
       this._prefetchedIds.add(id);
-      const url = resolveAssetUrl(cfg.file);
-      fetch(url)
-        .then((resp) => {
-          const ct = resp.headers.get('content-type') || '';
-          if (!resp.ok || ct.includes('text/html')) return null;
-          return resp.arrayBuffer();
-        })
-        .then((buf) => {
-          if (buf && buf.byteLength > 0) {
-            this.rawBuffers.set(id, buf);
+      fetchAssetArrayBuffer(cfg.file, { mime: 'audio/mpeg' })
+        .then(({ buffer }) => {
+          if (buffer && buffer.byteLength > 0) {
+            this.rawBuffers.set(id, buffer);
             if (this.ctx) {
               this._decodeClip(id);
             }
@@ -174,9 +170,8 @@ export class VoiceManager {
         if (!raw) {
           const cfg = VOICE_CLIPS[clipId];
           if (!cfg) return null;
-          const resp = await fetch(resolveAssetUrl(cfg.file));
-          if (!resp.ok) return null;
-          raw = await resp.arrayBuffer();
+          const { buffer } = await fetchAssetArrayBuffer(cfg.file, { mime: 'audio/mpeg' });
+          raw = buffer;
           this.rawBuffers.set(clipId, raw);
         }
         // Slice copy because decodeAudioData detaches the passed ArrayBuffer in Safari
