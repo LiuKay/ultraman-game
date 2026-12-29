@@ -96,8 +96,8 @@ export class UpperBodyPoseTracker {
       shoulderWidth: 0.24,
     };
 
-    // Strict stationary hold for Solgent Beam (prevents punches from ever triggering beam!)
-    this.beamRequiredHoldSec = 0.44;
+    // Responsive stationary hold for Solgent Beam (easy to trigger when posing, still immune to punches!)
+    this.beamRequiredHoldSec = 0.24;
     this.beamHoldTime = 0;
     this.beamReleaseGrace = 0;
     this.punchSuppressBeamTimer = 0;
@@ -105,6 +105,7 @@ export class UpperBodyPoseTracker {
     this.handsHighHoldTime = 0;
     this.oneHandHighTime = 0; // For iconic opening transformation raise-hand ritual!
     this.barrageMode = false;
+    this.beamMode = false; // Extra-sensitive beam priority mode during 5-star beam_clash!
     this.leftPunchCooldown = 0;
     this.rightPunchCooldown = 0;
     this.leftNeedsRetract = false;
@@ -128,6 +129,13 @@ export class UpperBodyPoseTracker {
 
   setBarrageMode(enabled) {
     this.barrageMode = Boolean(enabled);
+  }
+
+  setBeamMode(enabled) {
+    this.beamMode = Boolean(enabled);
+    if (this.beamMode) {
+      this.punchSuppressBeamTimer = 0;
+    }
   }
 
   async enable(onStatus) {
@@ -436,12 +444,63 @@ export class UpperBodyPoseTracker {
       this._setBanner(handsHigh ? '🦘 双手高举 · 跳跃！' : '🦘 起跳躲避！', 'jump', 0.55);
     }
 
-    // --- 2. ZERO-FALSE-POSITIVE PUNCH DETECTION (Multi-frame smoothed displacement + extension!) ---
+    // --- 2. RESPONSIVE SOLGENT BEAM POSE GEOMETRY (Evaluated first so entering L/X-pose never misfires as a punch!) ---
+    // Note: When crossing forearms in front of chest, one wrist is often occluded by the other arm,
+    // so MediaPipe wrist visibility drops to ~0.2-0.45. Rely on elbows + relaxed wrist visibility!
+    const elbowsTracked = le.vis > 0.3 && re.vis > 0.3;
+    const wristsVisOk =
+      (lw.vis > 0.16 && rw.vis > 0.16) &&
+      (lw.vis > 0.35 || rw.vis > 0.35 || elbowsTracked);
+
+    // Allow the upright hand in classic Ultraman L-pose to reach forehead/above-nose height (as long as NOT both hands overhead!)
+    const wristsInBeamZone =
+      !handsHigh &&
+      wristsVisOk &&
+      lw.my < shoulderY + 0.88 * sw &&
+      rw.my < shoulderY + 0.88 * sw &&
+      lw.my > nose.my - 0.98 * sw &&
+      rw.my > nose.my - 0.98 * sw;
+
+    const forearmDist = segmentDistance2D(le.mx, le.my, lw.mx, lw.my, re.mx, re.my, rw.mx, rw.my);
+    const wristDist = dist2D(lw, rw);
+    const crossTol = this.beamMode ? 0.58 : 0.48;
+    const forearmsCrossed =
+      forearmDist < crossTol * sw ||
+      wristDist < (this.beamMode ? 0.78 : 0.64) * sw ||
+      // Left wrist crossed over past/onto right wrist in chest zone (mirrored: ls.mx < rs.mx)
+      (lw.mx > rw.mx - 0.14 * sw && Math.abs(lw.my - rw.my) < 0.78 * sw);
+
+    // Classic Ultraman / Dyna Solgent Beam L-pose (either arm vertical, other arm horizontal across chest/elbow)
+    const rightVert = re.my - rw.my > 0.14 * sw && Math.abs(rw.mx - re.mx) < 0.72 * sw;
+    const leftVert = le.my - lw.my > 0.14 * sw && Math.abs(lw.mx - le.mx) < 0.72 * sw;
+    const lProx = this.beamMode ? 1.05 : 0.9;
+    const lPoseCompact =
+      (rightVert &&
+        (dist2D(lw, re) < lProx * sw ||
+          dist2D(lw, rw) < lProx * sw ||
+          Math.abs(lw.mx - centerX) < 0.48 * sw)) ||
+      (leftVert &&
+        (dist2D(rw, le) < lProx * sw ||
+          dist2D(rw, lw) < lProx * sw ||
+          Math.abs(rw.mx - centerX) < 0.48 * sw));
+
+    // Also accept compact chest-center T/X guard when both wrists are gathered in front of chest
+    const wristsAtChestCenter =
+      Math.abs(lw.mx - centerX) < 0.46 * sw &&
+      Math.abs(rw.mx - centerX) < 0.46 * sw &&
+      wristDist < (this.beamMode ? 0.92 : 0.76) * sw &&
+      Math.abs(lw.my - shoulderY) < 0.72 * sw &&
+      Math.abs(rw.my - shoulderY) < 0.72 * sw;
+
+    const beamPoseGeometry = wristsInBeamZone && (forearmsCrossed || lPoseCompact || wristsAtChestCenter);
+
+    // --- 3. ZERO-FALSE-POSITIVE PUNCH DETECTION (Multi-frame smoothed displacement + extension!) ---
     // Clear retract latch once arm settles or pulls back
     if (snap.l.fwdM < 0.22 && leftSpeedNorm < 0.9) this.leftNeedsRetract = false;
     if (snap.r.fwdM < 0.22 && rightSpeedNorm < 0.9) this.rightNeedsRetract = false;
 
-    if (!this.state.beamActive && !handsHigh && this.wristHistory.length >= 4) {
+    // Skip punch checks during beam_clash or while already forming the cross-arm/L-pose!
+    if (!this.beamMode && !beamPoseGeometry && !this.state.beamActive && !handsHigh && this.wristHistory.length >= 4) {
       const checkDeliberatePunch = (sideKey, cur, old, elbowLm, shoulderLm, speedNorm, cooldown, needsRetract) => {
         if (cooldown > 0 || needsRetract) return false;
         // Require confident tracking on wrist, elbow, and shoulder (no occluded phantom triggers!)
@@ -495,7 +554,7 @@ export class UpperBodyPoseTracker {
         this.state.punchTriggered = 'left';
         this.leftPunchCooldown = punchCd;
         this.leftNeedsRetract = !this.barrageMode;
-        this.punchSuppressBeamTimer = 0.55;
+        this.punchSuppressBeamTimer = 0.42;
         this.beamHoldTime = 0;
         this._setBanner('🥊 左重拳光波！', 'punch', 0.42);
       } else if (
@@ -513,61 +572,45 @@ export class UpperBodyPoseTracker {
         this.state.punchTriggered = 'right';
         this.rightPunchCooldown = punchCd;
         this.rightNeedsRetract = !this.barrageMode;
-        this.punchSuppressBeamTimer = 0.55;
+        this.punchSuppressBeamTimer = 0.42;
         this.beamHoldTime = 0;
         this._setBanner('🥊 右重拳光波！', 'punch', 0.42);
       }
     }
 
-    // --- 3. STRICT STATIONARY SOLGENT BEAM POSE (Hold Classic L-Pose / X-Cross STILL!) ---
-    const wristsInChestZone =
-      !handsHigh &&
-      lw.my < shoulderY + 0.78 * sw &&
-      rw.my < shoulderY + 0.78 * sw &&
-      lw.my > nose.my - 0.42 * sw &&
-      rw.my > nose.my - 0.42 * sw &&
-      lw.vis > 0.52 &&
-      rw.vis > 0.52;
+    // --- 4. SOLGENT BEAM CHARGE & LOCK ---
+    const requiredHold = this.beamMode ? 0.15 : this.beamRequiredHoldSec;
+    const maxStillSpeed = this.beamMode ? 2.4 : 1.65;
+    const handsAreStill = leftSpeedNorm < maxStillSpeed && rightSpeedNorm < maxStillSpeed;
 
-    const forearmDist = segmentDistance2D(le.mx, le.my, lw.mx, lw.my, re.mx, re.my, rw.mx, rw.my);
-    const forearmsCrossed = forearmDist < 0.30 * sw;
-
-    const rightVert = re.my - rw.my > 0.28 * sw && Math.abs(rw.mx - re.mx) < 0.38 * sw;
-    const leftVert = le.my - lw.my > 0.28 * sw && Math.abs(lw.mx - le.mx) < 0.38 * sw;
-    const lPoseCompact =
-      (rightVert && (dist2D(lw, re) < 0.68 * sw || dist2D(lw, rw) < 0.65 * sw)) ||
-      (leftVert && (dist2D(rw, le) < 0.68 * sw || dist2D(rw, lw) < 0.65 * sw));
-
-    const handsAreStill = leftSpeedNorm < 0.68 && rightSpeedNorm < 0.68;
-    const beamPoseGeometry = wristsInChestZone && (forearmsCrossed || lPoseCompact);
-
-    if (beamPoseGeometry && this.punchSuppressBeamTimer <= 0) {
+    if (beamPoseGeometry && (this.beamMode || this.punchSuppressBeamTimer <= 0)) {
       if (this.state.beamActive) {
-        this.beamReleaseGrace = 0.28;
-        this.beamHoldTime = this.beamRequiredHoldSec;
+        this.beamReleaseGrace = this.beamMode ? 0.55 : 0.4;
+        this.beamHoldTime = requiredHold;
       } else if (handsAreStill) {
-        this.beamHoldTime = Math.min(this.beamRequiredHoldSec, this.beamHoldTime + frameDt);
+        this.beamHoldTime = Math.min(requiredHold, this.beamHoldTime + frameDt);
       } else {
-        this.beamHoldTime = Math.max(0, this.beamHoldTime - frameDt * 1.8);
+        // Gentle decay when adjusting pose slightly instead of wiping progress!
+        this.beamHoldTime = Math.max(0, this.beamHoldTime - frameDt * 0.45);
       }
     } else {
-      this.beamHoldTime = Math.max(0, this.beamHoldTime - frameDt * 2.4);
+      this.beamHoldTime = Math.max(0, this.beamHoldTime - frameDt * 1.6);
       if (this.beamReleaseGrace > 0) this.beamReleaseGrace -= frameDt;
     }
 
     const beamNow =
-      this.beamHoldTime >= this.beamRequiredHoldSec ||
+      this.beamHoldTime >= requiredHold ||
       (this.state.beamActive && this.beamReleaseGrace > 0);
     this.state.beamActive = beamNow;
     this.state.beamChargeProgress = beamNow
       ? 1
-      : clamp(this.beamHoldTime / this.beamRequiredHoldSec, 0, 1);
+      : clamp(this.beamHoldTime / requiredHold, 0, 1);
 
     if (beamNow) {
       this._setBanner('⚡ 索尔捷特光线发射中！', 'beam', 0.25);
     } else if (this.state.beamChargeProgress > 0.12) {
       const pct = Math.round(this.state.beamChargeProgress * 100);
-      this._setBanner(`⚡ 保持十字不动蓄力 ${pct}%`, 'charge', 0.22);
+      this._setBanner(`⚡ 保持十字 / L 手势蓄力 ${pct}%`, 'charge', 0.22);
     }
 
     this.prevShoulderY = shoulderY;

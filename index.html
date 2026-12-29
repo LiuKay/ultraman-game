@@ -204,13 +204,24 @@
       </div>
 
       <div id="photo-preview-wrap" class="photo-preview-wrap hidden">
-        <img id="photo-preview-img" alt="光之小勇士纪念卡" />
-        <a id="photo-download-link" class="mini-btn" download="ultraman-hero-card.png">⬇ 保存纪念合影卡</a>
+        <div class="photo-studio-status" id="photo-studio-status">📷 实时取景中 · 摆好酷炫姿势再点拍照！</div>
+        <div class="photo-stage">
+          <canvas id="photo-live-canvas" width="720" height="540"></canvas>
+          <img id="photo-preview-img" class="hidden" alt="光之小勇士纪念卡" />
+          <div id="photo-shutter-flash" class="photo-shutter-flash"></div>
+        </div>
+        <div id="photo-filename-tag" class="photo-filename-tag hidden"></div>
+        <div class="photo-studio-actions">
+          <button id="btn-snap-photo" class="primary-btn photo-snap-btn" type="button">📷 咔嚓拍照</button>
+          <a id="photo-download-link" class="primary-btn photo-snap-btn hidden" download="ultraman-hero-card.png">⬇ 保存照片</a>
+          <button id="btn-retake-photo" class="mini-btn hidden" type="button">🔄 重新预览拍照</button>
+          <button id="btn-close-photo" class="mini-btn" type="button">关闭</button>
+        </div>
       </div>
 
       <div class="end-actions">
         <button id="btn-restart" class="primary-btn" type="button">再次变身迎战 (R)</button>
-        <button id="btn-photo-card" class="secondary-btn hidden" type="button">📸 拍一张奥特曼勇士合影卡</button>
+        <button id="btn-photo-card" class="secondary-btn hidden" type="button">📸 打开摄像头预览 · 拍勇士合影卡</button>
       </div>
       <div class="handsfree-restart hidden" id="handsfree-restart">
         <div class="handsfree-label">🙌 或保持 <strong>双手高举</strong> 免手触再来一局</div>

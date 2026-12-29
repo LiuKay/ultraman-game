@@ -88,6 +88,8 @@ export class UltramanGame {
     this.hitStopTimer = 0;
     this.endScreenReady = false;
     this.lastCheerCombo = 0;
+    this.photoStudioMode = 'idle'; // idle | preview | captured
+    this.photoSeqMemory = {};
     this._projVec = new THREE.Vector3();
 
     this._cacheUI();
@@ -118,7 +120,14 @@ export class UltramanGame {
       btnRestart: document.getElementById('btn-restart'),
       btnPhotoCard: document.getElementById('btn-photo-card'),
       photoPreviewWrap: document.getElementById('photo-preview-wrap'),
+      photoStudioStatus: document.getElementById('photo-studio-status'),
+      photoLiveCanvas: document.getElementById('photo-live-canvas'),
       photoPreviewImg: document.getElementById('photo-preview-img'),
+      photoShutterFlash: document.getElementById('photo-shutter-flash'),
+      photoFilenameTag: document.getElementById('photo-filename-tag'),
+      btnSnapPhoto: document.getElementById('btn-snap-photo'),
+      btnRetakePhoto: document.getElementById('btn-retake-photo'),
+      btnClosePhoto: document.getElementById('btn-close-photo'),
       photoDownloadLink: document.getElementById('photo-download-link'),
       medalBadge: document.getElementById('medal-badge'),
       btnBeam: document.getElementById('btn-beam'),
@@ -313,7 +322,10 @@ export class UltramanGame {
       this._unlockAudioOnGesture();
       this.startFlow();
     });
-    this.ui.btnPhotoCard.addEventListener('click', () => this._captureHeroPhotoCard());
+    this.ui.btnPhotoCard.addEventListener('click', () => this._openPhotoPreview());
+    this.ui.btnSnapPhoto.addEventListener('click', () => this._snapHeroPhoto());
+    this.ui.btnRetakePhoto.addEventListener('click', () => this._openPhotoPreview());
+    this.ui.btnClosePhoto.addEventListener('click', () => this._closePhotoStudio());
 
     // Motion Visor Buttons
     this.ui.btnCalibrate.addEventListener('click', () => {
@@ -421,6 +433,9 @@ export class UltramanGame {
     this.clashActive = false;
     this.clashProgress = 0.35;
     this.lastCheerCombo = 0;
+    this.photoStudioMode = 'idle';
+    this.poseTracker.setBarrageMode(false);
+    this.poseTracker.setBeamMode(false);
     this.ui.floatingLayer.innerHTML = '';
     this.ui.handsfreeFill.style.width = '0%';
     this.ui.photoPreviewWrap.classList.add('hidden');
@@ -545,6 +560,7 @@ export class UltramanGame {
     }
 
     this.waveType = next;
+    this.poseTracker.setBeamMode(next === 'beam_clash');
     this.ui.clashBarWrap.classList.add('hidden');
     this.ui.wavePrompt.className = 'wave-prompt';
 
@@ -795,6 +811,8 @@ export class UltramanGame {
     this.mode = victory ? 'victory' : 'defeat';
     this.beamHeld = false;
     this.clashActive = false;
+    this.poseTracker.setBarrageMode(false);
+    this.poseTracker.setBeamMode(false);
     this.ultraman.isFiringBeam = false;
     this.ultraman.updateSpeciumVisual(
       false,
@@ -845,51 +863,148 @@ export class UltramanGame {
     }, delay);
   }
 
-  _captureHeroPhotoCard() {
+  _getLocalDateCompact() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return { compact: `${y}${m}${d}`, formatted: `${y}-${m}-${d}` };
+  }
+
+  _nextPhotoFilename() {
+    const { compact } = this._getLocalDateCompact();
+    const storageKey = `ultraman_photo_seq_${compact}`;
+    let seq = 0;
+    try {
+      const saved = parseInt(window.localStorage.getItem(storageKey) || '0', 10);
+      seq = Number.isFinite(saved) && saved >= 0 ? saved + 1 : 1;
+      window.localStorage.setItem(storageKey, String(seq));
+    } catch {
+      seq = (this.photoSeqMemory[compact] || 0) + 1;
+      this.photoSeqMemory[compact] = seq;
+    }
+    const seqStr = String(seq).padStart(3, '0');
+    return `ultraman-${compact}-${seqStr}.png`;
+  }
+
+  _openPhotoPreview() {
     const video = document.getElementById('webcam-video');
     if (!video || video.readyState < 2) return;
 
-    const c = document.createElement('canvas');
-    c.width = 720;
-    c.height = 540;
+    this.photoStudioMode = 'preview';
+    this.ui.photoPreviewWrap.classList.remove('hidden');
+    this.ui.photoLiveCanvas.classList.remove('hidden');
+    this.ui.photoPreviewImg.classList.add('hidden');
+    this.ui.photoFilenameTag.classList.add('hidden');
+    this.ui.btnSnapPhoto.classList.remove('hidden');
+    this.ui.photoDownloadLink.classList.add('hidden');
+    this.ui.btnRetakePhoto.classList.add('hidden');
+    this.ui.btnPhotoCard.classList.add('hidden');
+    this.ui.handsfreeRestart.classList.add('hidden');
+    this.ui.photoStudioStatus.textContent = '📷 实时取景中 · 摆好酷炫姿势再点「咔嚓拍照」！';
+    this.ui.handsfreeFill.style.width = '0%';
+    this._renderPhotoFrame();
+  }
+
+  _closePhotoStudio() {
+    this.photoStudioMode = 'idle';
+    this.ui.photoPreviewWrap.classList.add('hidden');
+    if (this.motionEnabled) {
+      this.ui.handsfreeRestart.classList.remove('hidden');
+      if (this.mode === 'victory') {
+        this.ui.btnPhotoCard.classList.remove('hidden');
+      }
+    }
+  }
+
+  _renderPhotoFrame() {
+    const video = document.getElementById('webcam-video');
+    const c = this.ui.photoLiveCanvas;
+    if (!video || !c || video.readyState < 2) return false;
+
     const ctx = c.getContext('2d');
+    const cw = c.width;
+    const ch = c.height;
+
+    // Aspect-preserving mirrored cover crop so iPad/phone portrait cameras never stretch!
+    const vw = video.videoWidth || cw;
+    const vh = video.videoHeight || ch;
+    const videoAspect = vw / Math.max(1, vh);
+    const canvasAspect = cw / ch;
+    let sx = 0;
+    let sy = 0;
+    let sw = vw;
+    let sh = vh;
+    if (videoAspect > canvasAspect) {
+      sw = vh * canvasAspect;
+      sx = (vw - sw) * 0.5;
+    } else if (videoAspect < canvasAspect) {
+      sh = vw / canvasAspect;
+      sy = (vh - sh) * 0.5;
+    }
 
     ctx.save();
-    ctx.translate(c.width, 0);
+    ctx.translate(cw, 0);
     ctx.scale(-1, 1);
-    ctx.drawImage(video, 0, 0, c.width, c.height);
+    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, cw, ch);
     ctx.restore();
 
     ctx.strokeStyle = '#ffd84d';
     ctx.lineWidth = 14;
-    ctx.strokeRect(7, 7, c.width - 14, c.height - 14);
+    ctx.strokeRect(7, 7, cw - 14, ch - 14);
     ctx.strokeStyle = '#38e8ff';
     ctx.lineWidth = 4;
-    ctx.strokeRect(20, 20, c.width - 40, c.height - 40);
+    ctx.strokeRect(20, 20, cw - 40, ch - 40);
 
-    const grad = ctx.createLinearGradient(0, c.height - 125, 0, c.height);
+    const grad = ctx.createLinearGradient(0, ch - 125, 0, ch);
     grad.addColorStop(0, 'rgba(10, 22, 48, 0.0)');
     grad.addColorStop(0.35, 'rgba(10, 22, 48, 0.88)');
     grad.addColorStop(1, 'rgba(10, 22, 48, 0.96)');
     ctx.fillStyle = grad;
-    ctx.fillRect(14, c.height - 130, c.width - 28, 116);
+    ctx.fillRect(14, ch - 130, cw - 28, 116);
 
+    const { formatted } = this._getLocalDateCompact();
     ctx.fillStyle = '#ffe266';
     ctx.font = 'bold 28px "PingFang SC", "Microsoft YaHei", sans-serif';
-    ctx.fillText('★ 光之小勇士 · 戴拿奥特曼决战纪念', 36, c.height - 64);
+    ctx.fillText('★ 光之小勇士 · 戴拿奥特曼决战纪念', 36, ch - 64);
 
     ctx.fillStyle = '#d8f6ff';
-    ctx.font = 'bold 18px "PingFang SC", "Microsoft YaHei", sans-serif';
+    ctx.font = 'bold 17px "PingFang SC", "Microsoft YaHei", sans-serif';
     ctx.fillText(
-      `最高连击 ${this.stats.maxCombo}   ·   击碎巨石 ${this.stats.bouldersSmashed} 块   ·   索尔捷特必杀 ${this.stats.beamFinishers} 次`,
+      `最高连击 ${this.stats.maxCombo}  ·  击碎巨石 ${this.stats.bouldersSmashed} 块  ·  必杀 ${this.stats.beamFinishers} 次  ·  ${formatted}`,
       36,
-      c.height - 30
+      ch - 30
     );
+    return true;
+  }
 
-    const dataUrl = c.toDataURL('image/png');
+  _snapHeroPhoto() {
+    if (!this._renderPhotoFrame()) return;
+
+    const filename = this._nextPhotoFilename();
+    const dataUrl = this.ui.photoLiveCanvas.toDataURL('image/png');
+
+    // Brief camera shutter flash
+    this.ui.photoShutterFlash.classList.add('flash');
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        this.ui.photoShutterFlash.classList.remove('flash');
+      });
+    });
+
+    this.photoStudioMode = 'captured';
     this.ui.photoPreviewImg.src = dataUrl;
     this.ui.photoDownloadLink.href = dataUrl;
-    this.ui.photoPreviewWrap.classList.remove('hidden');
+    this.ui.photoDownloadLink.download = filename;
+    this.ui.photoFilenameTag.textContent = `文件名：${filename}`;
+
+    this.ui.photoLiveCanvas.classList.add('hidden');
+    this.ui.photoPreviewImg.classList.remove('hidden');
+    this.ui.photoFilenameTag.classList.remove('hidden');
+    this.ui.btnSnapPhoto.classList.add('hidden');
+    this.ui.photoDownloadLink.classList.remove('hidden');
+    this.ui.btnRetakePhoto.classList.remove('hidden');
+    this.ui.photoStudioStatus.textContent = '✨ 拍照成功！可点击下方保存，或重新预览再拍一张';
     this.sound.playStarEarned();
   }
 
@@ -1205,8 +1320,12 @@ export class UltramanGame {
 
     if (this.motionEnabled && poseState) {
       this.ui.visorDot.classList.toggle('detected', poseState.detected);
-      this.ui.visorGestureLabel.textContent = poseState.gestureLabel;
-      this.ui.motionVisor.classList.toggle('beam-active', u.isFiringBeam);
+      if (this.mode === 'playing' && poseState.beamActive && !u.isFiringBeam && u.isShielding) {
+        this.ui.visorGestureLabel.textContent = '🛡️ 十字姿势 → 奥特屏障（满5星发必杀光线）';
+      } else {
+        this.ui.visorGestureLabel.textContent = poseState.gestureLabel;
+      }
+      this.ui.motionVisor.classList.toggle('beam-active', u.isFiringBeam || u.isShielding);
     }
   }
 
@@ -1295,7 +1414,10 @@ export class UltramanGame {
       this.vfx.update(dt, null, {});
       this._syncHUD(poseState);
 
-      if (this.endScreenReady && this.motionEnabled && poseState?.detected) {
+      if (this.photoStudioMode === 'preview') {
+        this._renderPhotoFrame();
+        this.ui.handsfreeFill.style.width = '0%';
+      } else if (this.photoStudioMode === 'idle' && this.endScreenReady && this.motionEnabled && poseState?.detected) {
         const pct = Math.round(poseState.handsRaisedProgress * 100);
         this.ui.handsfreeFill.style.width = `${pct}%`;
         if (poseState.handsRaisedProgress >= 0.98) {
