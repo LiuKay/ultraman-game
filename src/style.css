@@ -1013,6 +1013,12 @@ body {
   color: var(--specium-cyan);
 }
 
+#offline-status:not(:empty) {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--specium-cyan);
+}
+
 .preload-bar-wrap {
   margin: 8px auto 0;
   width: min(360px, 100%);

@@ -1,6 +1,6 @@
 // Lightweight MoveNet SinglePose Lightning v4 (official float16, ~4.4 MB — 2.2x smaller than MediaPipe!)
 // Runs directly on GPU WebGL (with CPU fallback) and accelerates downloads via China CDN mirrors.
-import { ASSET_CACHE_NAME, fetchAssetArrayBuffer, getCanonicalAssetUrl } from './assetUrls.js';
+import { fetchAssetArrayBuffer } from './assetUrls.js';
 
 const INPUT_SIZE = 192;
 
@@ -132,7 +132,6 @@ export class UpperBodyPoseTracker {
     this.error = null;
 
     this._preloadPromise = null;
-    this._preloadedArtifacts = null; // { modelJson, weightBuffer }
     this._preloadProgressListeners = new Set();
     this._preloadState = { progress: 0, done: false, cached: false, text: '' };
 
@@ -217,14 +216,14 @@ export class UpperBodyPoseTracker {
       import('@tensorflow/tfjs-backend-webgl'),
       import('@tensorflow/tfjs-backend-cpu'),
     ]);
-    this._tf = tf;
-    this._loadGraphModel = converter.loadGraphModel;
     try {
-      await tf.setBackend('webgl');
+      if (!(await tf.setBackend('webgl'))) await tf.setBackend('cpu');
     } catch {
       await tf.setBackend('cpu');
     }
     await tf.ready();
+    this._tf = tf;
+    this._loadGraphModel = converter.loadGraphModel;
   }
 
   // Parallel silent preloader: downloads TF.js runtime + official MoveNet Lightning v4 (~4.4 MB)
@@ -255,37 +254,7 @@ export class UpperBodyPoseTracker {
 
     this._preloadPromise = (async () => {
       try {
-        const tfPromise = this._ensureTfRuntime();
-
-        const cache =
-          typeof window !== 'undefined' && 'caches' in window && window.isSecureContext
-            ? await window.caches.open(ASSET_CACHE_NAME).catch(() => null)
-            : null;
-
-        // Fast-path: already cached locally on iPad/browser!
-        if (cache) {
-          const canonicalUrls = files.map((f) => getCanonicalAssetUrl(f.relPath));
-          const [cachedJson, cachedS1, cachedS2] = await Promise.all(
-            canonicalUrls.map((u) => cache.match(u))
-          );
-          if (cachedJson && cachedS1 && cachedS2) {
-            const [modelJson, b1, b2] = await Promise.all([
-              cachedJson.json(),
-              cachedS1.arrayBuffer(),
-              cachedS2.arrayBuffer(),
-              tfPromise,
-            ]);
-            this._preloadedArtifacts = { modelJson, weightBuffer: concatBuffers([b1, b2]) };
-            this._emitPreload({
-              progress: 1,
-              done: true,
-              cached: true,
-              text: '⚡ 轻量体感引擎已从本机缓存秒开就绪！',
-            });
-            return true;
-          }
-        }
-
+        // fetchAssetArrayBuffer checks each file's local cache before using the network.
         const totals = files.map((f) => f.approxBytes);
         const loaded = files.map(() => 0);
         let activeSource = '加速节点';
@@ -298,7 +267,7 @@ export class UpperBodyPoseTracker {
             progress: pct,
             done: false,
             cached: false,
-            text: `⚡ 后台预加载轻量体感引擎 ${Math.round(pct * 100)}%（${activeSource} · 下次秒开）`,
+            text: `正在准备体感模型 ${Math.round(pct * 100)}%（${activeSource}）`,
           });
         };
 
@@ -308,10 +277,11 @@ export class UpperBodyPoseTracker {
           const f = files[idx];
           return fetchAssetArrayBuffer(f.relPath, {
             mime: f.mime,
+            expectedBytes: f.approxBytes,
             onProgress: (recv, tot, label) => {
               loaded[idx] = recv;
               if (tot > totals[idx]) totals[idx] = tot;
-              if (label && label !== '本机缓存') activeSource = label;
+              if (label) activeSource = label;
               reportBytes();
             },
           });
@@ -322,25 +292,50 @@ export class UpperBodyPoseTracker {
           downloadOne(0),
           downloadOne(1),
           downloadOne(2),
-          tfPromise,
+          this._ensureTfRuntime(),
         ]);
 
-        const modelJson = JSON.parse(new TextDecoder().decode(rJson.buffer));
-        this._preloadedArtifacts = {
-          modelJson,
-          weightBuffer: concatBuffers([rS1.buffer, rS2.buffer]),
+        this._emitPreload({ progress: 0.99, text: '正在初始化体感引擎…' });
+        const json = JSON.parse(new TextDecoder().decode(rJson.buffer));
+        // GraphModel retains the returned artifacts for save(). We only run inference.
+        const artifacts = {
+          modelTopology: json.modelTopology,
+          format: json.format,
+          generatedBy: json.generatedBy,
+          convertedBy: json.convertedBy,
+          signature: json.signature,
+          userDefinedMetadata: json.userDefinedMetadata,
+          weightSpecs: json.weightsManifest[0].weights,
+          weightData: concatBuffers([rS1.buffer, rS2.buffer]),
         };
+        rS1.buffer = rS2.buffer = null;
+        const model = await this._loadGraphModel({ load: async () => artifacts });
+        artifacts.weightData = null;
+        try {
+          const output = this._tf.tidy(() =>
+            model.execute(this._tf.zeros([1, INPUT_SIZE, INPUT_SIZE, 3], 'int32'))
+          );
+          try {
+            await output.data();
+          } finally {
+            output.dispose();
+          }
+        } catch (err) {
+          model.dispose();
+          throw err;
+        }
+        this.model = model;
 
         this._emitPreload({
           progress: 1,
           done: true,
           cached: rS1.fromCache && rS2.fromCache,
-          text: '✅ 轻量体感引擎已就绪（已缓存在本机，下次打开秒开！）',
+          text: '体感引擎已就绪',
         });
         return true;
       } catch (err) {
         console.warn('[PoseTracker] preload failed:', err);
-        this._emitPreload({ progress: 0, done: false, cached: false, text: '' });
+        this._emitPreload({ progress: 0, done: false, cached: false, text: '体感准备失败，点击开启摄像头重试' });
         this._preloadPromise = null;
         return false;
       }
@@ -407,59 +402,18 @@ export class UpperBodyPoseTracker {
       }
 
       if (onStatus) onStatus('正在请求摄像头权限...');
+      const preparation = this.preload();
       this.stream = await this._openCameraStream();
 
       this.video.srcObject = this.stream;
       await this.video.play();
 
-      if (!this.model) {
-        // Kick off or await parallel preload so we NEVER download model weights twice!
-        if (!this._preloadPromise) {
-          this.preload();
-        }
-        if (!this._preloadState.done) {
-          progressListener = (st) => {
-            if (onStatus && st.text) onStatus(st.text);
-          };
-          this._preloadProgressListeners.add(progressListener);
-          if (onStatus) {
-            onStatus(this._preloadState.text || '正在加载轻量体感模型（约 4.4 MB）...');
-          }
-          await this._preloadPromise;
-        }
-
-        if (onStatus) onStatus('正在初始化 GPU 姿态识别引擎...');
-        await this._ensureTfRuntime();
-
-        if (this._preloadedArtifacts) {
-          const { modelJson, weightBuffer } = this._preloadedArtifacts;
-          const weightSpecs = modelJson.weightsManifest[0].weights;
-          const ioHandler = {
-            load: async () => ({
-              modelTopology: modelJson.modelTopology,
-              format: modelJson.format,
-              generatedBy: modelJson.generatedBy,
-              convertedBy: modelJson.convertedBy,
-              signature: modelJson.signature,
-              userDefinedMetadata: modelJson.userDefinedMetadata,
-              weightSpecs,
-              weightData: weightBuffer.slice(0),
-            }),
-          };
-          this.model = await this._loadGraphModel(ioHandler);
-        } else {
-          const modelUrl = new URL('models/movenet-v4/model.json', document.baseURI).href;
-          this.model = await this._loadGraphModel(modelUrl);
-        }
-
-        // Single warmup inference to compile WebGL shaders before battle starts
-        const tf = this._tf;
-        const dummy = tf.zeros([1, INPUT_SIZE, INPUT_SIZE, 3], 'int32');
-        const warmOut = this.model.execute(dummy);
-        await warmOut.data();
-        dummy.dispose();
-        warmOut.dispose();
+      if (!this.model && onStatus) {
+        progressListener = (st) => onStatus(st.text);
+        this._preloadProgressListeners.add(progressListener);
+        progressListener(this._preloadState);
       }
+      if (!(await preparation)) throw new Error('体感模型加载或预热失败，请重试');
 
       this.ready = true;
       this.active = true;

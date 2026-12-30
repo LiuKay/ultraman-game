@@ -86,32 +86,38 @@ export class Ultraman {
     this._deltaQuat = new THREE.Quaternion();
     this._targetQuat = new THREE.Quaternion();
 
-    this._buildModel();
+    this.proceduralRoot = new THREE.Group();
+    this.proceduralRoot.scale.setScalar(1.14);
+    this.group.add(this.proceduralRoot);
+    this.hurtFlashMats = [];
+    this._buildSharedEffects();
     this._buildSolgentBeam();
     scene.add(this.group);
 
     // Automatically check if user placed a custom model at public/models/ultraman-dyna.glb
-    this._tryAutoloadLocalGLB();
+    this.defaultModelReady = this._tryAutoloadLocalGLB();
   }
 
   async _tryAutoloadLocalGLB() {
     try {
       const { buffer } = await fetchAssetArrayBuffer('models/ultraman-dyna.glb', {
         mime: 'model/gltf-binary',
+        expectedBytes: 479228,
       });
       const blobUrl = URL.createObjectURL(new Blob([buffer], { type: 'model/gltf-binary' }));
       try {
-        await this.loadGLBFromUrl(blobUrl);
+        await this.loadGLBFromUrl(blobUrl, true);
       } finally {
         URL.revokeObjectURL(blobUrl);
       }
     } catch {
-      // No local override file present; use high-poly sculpted built-in Ultraman Dyna
+      if (!this.customGLB) this._ensureProceduralModel();
     }
   }
 
-  async loadGLBFromUrl(url) {
+  async loadGLBFromUrl(url, isDefault = false) {
     const loaded = await loadCustomUltramanGLB(url);
+    if (isDefault && (this.customGLB || this.body)) return;
     if (this.customGLB) {
       this.group.remove(this.customGLB.wrapper);
     }
@@ -135,10 +141,12 @@ export class Ultraman {
       this.group.remove(this.customGLB.wrapper);
       this.customGLB = null;
     }
+    this._ensureProceduralModel();
     this.proceduralRoot.visible = true;
   }
 
-  _buildModel() {
+  _ensureProceduralModel() {
+    if (this.body) return;
     // High-craft Physical PBR Materials:
     // Clearcoat automotive-grade fiberglass helmet & metallic armor vs satin-matte wetsuit neoprene!
     const helmetSilverMat = new THREE.MeshPhysicalMaterial({
@@ -228,10 +236,6 @@ export class Ultraman {
       shinSuitMat,
     ];
 
-    this.proceduralRoot = new THREE.Group();
-    this.proceduralRoot.scale.setScalar(1.14);
-    this.group.add(this.proceduralRoot);
-
     this.body = new THREE.Group();
     this.proceduralRoot.add(this.body);
 
@@ -275,7 +279,9 @@ export class Ultraman {
     // --- 6. Sculpted Anatomical Legs (Quads, Calves) + Contoured Boots ---
     this.leftLeg = this._buildDynaLeg(-1, thighSuitMat, shinSuitMat, armorSilverMat, redSuitMat, goldMat, darkTrimMat);
     this.rightLeg = this._buildDynaLeg(1, thighSuitMat, shinSuitMat, armorSilverMat, redSuitMat, goldMat, darkTrimMat);
+  }
 
+  _buildSharedEffects() {
     // Dash energy aura (attached to group so it works for both built-in and custom GLB!)
     this.dashAura = new THREE.Mesh(
       new THREE.CylinderGeometry(1.18, 0.96, 5.6, 20, 1, true),
@@ -1122,12 +1128,7 @@ export class Ultraman {
     aimRigLimb(glb, 'rightForeArm', 0.16, 0.48, 0.86, rate);
   }
 
-  animate(time, dt, horizontalSpeed) {
-    if (this.dashCooldown > 0) this.dashCooldown -= dt;
-    if (this.invulnTimer > 0) this.invulnTimer -= dt;
-    if (this.hurtTimer > 0) this.hurtTimer -= dt;
-    if (this.comboResetTimer > 0) this.comboResetTimer -= dt;
-
+  _updateProceduralMaterials(time) {
     // Color Timer & Forehead Crystal glow
     const isCritical = this.hp / this.maxHp < 0.35;
     if (isCritical) {
@@ -1153,6 +1154,13 @@ export class Ultraman {
     for (const mat of this.hurtFlashMats) {
       mat.emissive.setHex(flashHex);
     }
+  }
+
+  animate(time, dt, horizontalSpeed) {
+    if (this.dashCooldown > 0) this.dashCooldown -= dt;
+    if (this.invulnTimer > 0) this.invulnTimer -= dt;
+    if (this.hurtTimer > 0) this.hurtTimer -= dt;
+    if (this.comboResetTimer > 0) this.comboResetTimer -= dt;
 
     this.dashAura.material.opacity =
       this.dashTimer > 0 ? 0.55 : Math.max(0, this.dashAura.material.opacity - dt * 4);
@@ -1183,7 +1191,8 @@ export class Ultraman {
 
     if (this.customGLB) {
       this._animateCustomGLB(time, dt);
-    } else {
+    } else if (this.body) {
+      this._updateProceduralMaterials(time);
       const lerpRate = Math.min(1, dt * 16);
       const lerpRot = (obj, x, y, z) => {
         obj.rotation.x = THREE.MathUtils.lerp(obj.rotation.x, x, lerpRate);

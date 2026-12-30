@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { checkOfflineReady } from './assetUrls.js';
 import { buildArena } from './arena.js';
 import { SoundEngine } from './audio.js';
 import { Kaiju } from './kaiju.js';
@@ -13,11 +14,23 @@ export class UltramanGame {
     this.sound = new SoundEngine();
     this.voice = new VoiceManager();
 
+    this.mode = 'menu';
+    this._lastMenuFrame = -Infinity;
+    this.poseTracker = new UpperBodyPoseTracker(
+      document.getElementById('webcam-video'),
+      document.getElementById('pose-canvas')
+    );
+    this.motionEnabled = false;
+    this._cacheUI();
+    const canvas = document.createElement('canvas');
+    this._bindEvents(canvas);
+    this._initCameraPreload();
+
     // Renderer
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(1);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.enabled = false;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.88;
@@ -33,15 +46,7 @@ export class UltramanGame {
     this.ultraman = new Ultraman(this.scene);
     this.kaiju = new Kaiju(this.scene);
 
-    // Webcam Upper-Body Pose Tracker
-    this.poseTracker = new UpperBodyPoseTracker(
-      document.getElementById('webcam-video'),
-      document.getElementById('pose-canvas')
-    );
-    this.motionEnabled = false;
-
     // Game State: menu -> transform -> kaiju_intro -> playing -> victory / defeat
-    this.mode = 'menu';
     this.elapsedTime = 0;
     this.matchTime = 0;
     this.introTimer = 0;
@@ -92,11 +97,8 @@ export class UltramanGame {
     this.photoSeqMemory = {};
     this._projVec = new THREE.Vector3();
 
-    this._cacheUI();
-    this._bindEvents();
     this._resetEntities();
-    this._initCameraPreload();
-    this._loop();
+    requestAnimationFrame(this._loop);
   }
 
   _cacheUI() {
@@ -115,6 +117,7 @@ export class UltramanGame {
       btnImportGlb: document.getElementById('btn-import-glb'),
       inputGlbFile: document.getElementById('input-glb-file'),
       camStatusMsg: document.getElementById('cam-status-msg'),
+      offlineStatus: document.getElementById('offline-status'),
       preloadBarWrap: document.getElementById('preload-bar-wrap'),
       preloadBarFill: document.getElementById('preload-bar-fill'),
       floatingLayer: document.getElementById('floating-layer'),
@@ -203,7 +206,7 @@ export class UltramanGame {
     this.voice.unlock(this.sound.ctx);
   }
 
-  _bindEvents() {
+  _bindEvents(canvas) {
     const handleResize = () => {
       this._applyResponsiveCamera();
       this.renderer.setSize(window.innerWidth, window.innerHeight);
@@ -257,7 +260,6 @@ export class UltramanGame {
     });
 
     // Mouse combat controls (disabled during webcam motion mode so clicks never cause phantom attacks!)
-    const canvas = this.renderer.domElement;
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('mousedown', (e) => {
       if (this.mode !== 'playing' || this.motionEnabled) return;
@@ -399,11 +401,13 @@ export class UltramanGame {
 
     // Start silent background preload right away while the user reads the start screen!
     this.poseTracker.preload((st) => {
+      if (st.done) this._checkOfflineStatus();
       if (this.mode !== 'menu') return;
       if (!this.poseTracker.loading && st.text) {
         this.ui.camStatusMsg.className = st.done ? 'cam-status-msg ok' : 'cam-status-msg';
         this.ui.camStatusMsg.textContent = st.text;
       }
+      if (!st.progress) this.ui.preloadBarWrap.classList.add('hidden');
       if (st.progress > 0 && !st.done) {
         this.ui.preloadBarWrap.classList.remove('hidden');
         this.ui.preloadBarFill.style.width = `${Math.round(st.progress * 100)}%`;
@@ -415,6 +419,20 @@ export class UltramanGame {
         }, 700);
       }
     });
+  }
+
+  async _checkOfflineStatus() {
+    try {
+      navigator.storage?.persist?.()?.catch(() => {});
+      await this.ultraman.defaultModelReady;
+      if (!(await checkOfflineReady())) return;
+      this.ui.offlineStatus.textContent = '体感和角色模型已缓存至本机';
+      if (!navigator.serviceWorker) return;
+      const registration = await navigator.serviceWorker.ready;
+      if (await caches.match(registration.scope, { cacheName: 'ultraman-dyna-app-v4' })) {
+        this.ui.offlineStatus.textContent = '已缓存至本机，下次可离线打开';
+      }
+    } catch { /* Storage permissions must never block gameplay. */ }
   }
 
   async _startWithMotion() {
@@ -484,6 +502,17 @@ export class UltramanGame {
 
   // Step 1 of Arcade Flow: Opening Transformation Ritual!
   startFlow() {
+    if (this.mode === 'menu') {
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.needsUpdate = true;
+      // Recompile shaders cached during shadow-free menu rendering so battle shadows render cleanly
+      this.scene.traverse((obj) => {
+        if (!obj.isMesh || !obj.material) return;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) m.needsUpdate = true;
+      });
+    }
     this._unlockAudioOnGesture();
     this.voice.prefetchRemaining();
     this._resetEntities();
@@ -1361,8 +1390,12 @@ export class UltramanGame {
     }
   }
 
-  _loop = () => {
+  _loop = (now) => {
     requestAnimationFrame(this._loop);
+    if (this.mode === 'menu') {
+      if (now - this._lastMenuFrame < 49) return;
+      this._lastMenuFrame = now;
+    }
 
     const dt = Math.min(this.clock.getDelta(), 0.05);
     this.elapsedTime += dt;

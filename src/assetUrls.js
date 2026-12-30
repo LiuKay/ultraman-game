@@ -1,183 +1,178 @@
-// Smart Multi-CDN Static Asset Loader for China Acceleration + Offline CacheStorage Persistence
-// - Local dev (localhost / LAN IP): always loads directly from same-origin for instant local preview.
-// - Production (Cloudflare Pages / public HTTPS): prioritizes China-friendly GitHub CDN mirrors
-//   (cdn.jsdmirror.com -> fastly.jsdelivr.net) with automatic timeout failover to same-origin.
+export const ASSET_CACHE_NAME = 'ultraman-dyna-models-v3';
 
-export const ASSET_CACHE_NAME = 'ultraman-dyna-assets-v3';
-
-const GH_REPO_PREFIX = 'LiuKay/ultraman-game@main/public/';
-
+const GH_REPO_PREFIX = 'LiuKay/ultraman-game@a38cb51/public/';
 const MIRROR_BASES = [
-  { name: '国内加速节点', base: `https://cdn.jsdmirror.com/gh/${GH_REPO_PREFIX}`, timeoutMs: 4500 },
-  { name: 'Fastly 备用节点', base: `https://fastly.jsdelivr.net/gh/${GH_REPO_PREFIX}`, timeoutMs: 5000 },
+  { name: '国内加速节点', base: `https://cdn.jsdmirror.com/gh/${GH_REPO_PREFIX}` },
+  { name: 'Fastly 备用节点', base: `https://fastly.jsdelivr.net/gh/${GH_REPO_PREFIX}` },
 ];
+const MIRROR_KEY = 'ultraman-dyna-mirror';
+const MIRROR_TTL = 6 * 60 * 60 * 1000;
 
-// Remember which mirror succeeded in this session so subsequent files don't waste retries
-let preferredMirrorIdx = 0;
+function readPreferredMirror() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(MIRROR_KEY));
+    if (saved?.expires > Date.now() && Number.isInteger(saved.idx) && MIRROR_BASES[saved.idx]) {
+      return saved.idx;
+    }
+  } catch { /* Storage may be unavailable. */ }
+  return 0;
+}
+
+let preferredMirrorIdx = readPreferredMirror();
+
+function rememberMirror(idx) {
+  preferredMirrorIdx = idx;
+  try {
+    localStorage.setItem(MIRROR_KEY, JSON.stringify({ idx, expires: Date.now() + MIRROR_TTL }));
+  } catch { /* Keep the in-memory preference. */ }
+}
 
 function isLocalDevHost() {
   if (typeof location === 'undefined') return true;
   const h = location.hostname;
   if (
-    h === 'localhost' ||
-    h === '127.0.0.1' ||
-    h === '[::1]' ||
-    /^192\.168\./.test(h) ||
-    /^10\./.test(h) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(h)
-  ) {
-    return true;
-  }
-  try {
-    const params = new URLSearchParams(location.search);
-    if (params.get('cdn') === 'origin' || params.get('cdn') === 'off') return true;
-  } catch {
-    // ignore
-  }
-  return false;
+    h === 'localhost' || h === '127.0.0.1' || h === '[::1]' ||
+    /^192\.168\./.test(h) || /^10\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h)
+  ) return true;
+  return ['origin', 'off'].includes(new URLSearchParams(location.search).get('cdn'));
 }
 
 export function getCanonicalAssetUrl(relPath) {
-  const clean = relPath.replace(/^\/+/, '');
-  return new URL(clean, document.baseURI).href;
+  return new URL(relPath.replace(/^\/+/, ''), document.baseURI).href;
 }
 
 export function getCandidateAssetUrls(relPath) {
   const clean = relPath.replace(/^\/+/, '');
-  const originUrl = getCanonicalAssetUrl(clean);
-  if (isLocalDevHost()) {
-    return [{ url: originUrl, label: '本地服务', timeoutMs: 0, idx: -1 }];
-  }
-
-  const orderedMirrors = [];
-  for (let i = 0; i < MIRROR_BASES.length; i++) {
+  const origin = { url: getCanonicalAssetUrl(clean), label: '源站节点', timeoutMs: 0, idx: -1 };
+  if (isLocalDevHost()) return [{ ...origin, label: '本地服务' }];
+  const mirrors = MIRROR_BASES.map((_, i) => {
     const idx = (preferredMirrorIdx + i) % MIRROR_BASES.length;
     const m = MIRROR_BASES[idx];
-    orderedMirrors.push({
-      url: `${m.base}${clean}`,
-      label: m.name,
-      timeoutMs: m.timeoutMs,
-      idx,
-    });
-  }
-  orderedMirrors.push({ url: originUrl, label: '源站节点', timeoutMs: 0, idx: -1 });
-  return orderedMirrors;
+    return { url: m.base + clean, label: m.name, timeoutMs: 4500, idx };
+  });
+  return [...mirrors, origin];
 }
 
 async function openAssetCache() {
-  if (typeof window === 'undefined' || !('caches' in window) || !window.isSecureContext) {
-    return null;
-  }
-  return window.caches.open(ASSET_CACHE_NAME).catch(() => null);
-}
-
-async function fetchSingleWithTimeout(url, timeoutMs) {
-  if (!timeoutMs || typeof AbortController === 'undefined') {
-    return fetch(url, { mode: 'cors', cache: 'force-cache' });
-  }
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const resp = await fetch(url, { mode: 'cors', cache: 'force-cache', signal: ctrl.signal });
-    clearTimeout(timer);
-    return resp;
-  } catch (err) {
-    clearTimeout(timer);
-    throw err;
+    if (window.isSecureContext) return await window.caches.open(ASSET_CACHE_NAME);
+  } catch { /* CacheStorage is optional. */ }
+  return null;
+}
+
+export async function checkOfflineReady() {
+  const cache = await openAssetCache();
+  if (!cache) return false;
+  const files = [
+    'models/movenet-v4/model.json',
+    'models/movenet-v4/group1-shard1of2.bin',
+    'models/movenet-v4/group1-shard2of2.bin',
+    'models/ultraman-dyna.glb',
+  ];
+  try {
+    const hits = await Promise.all(files.map((file) => cache.match(getCanonicalAssetUrl(file))));
+    return hits.every((hit) => hit?.status === 200);
+  } catch {
+    return false;
   }
 }
 
-/**
- * Fetch a static public asset as ArrayBuffer with:
- * 1) CacheStorage lookup (under canonical same-origin URL)
- * 2) China CDN mirror priority + automatic failover to same-origin
- * 3) Streaming byte progress callback
- * 4) Automatic CacheStorage persistence for instant repeat visits
- */
+async function download(cand, { onProgress, expectNotHtml = true, expectedBytes }) {
+  const ctrl = cand.idx >= 0 ? new AbortController() : null;
+  const abort = () => ctrl.abort();
+  let timer = ctrl ? setTimeout(abort, cand.timeoutMs) : null;
+  let speedTimer;
+  try {
+    const resp = await fetch(cand.url, { mode: 'cors', cache: 'force-cache', signal: ctrl?.signal });
+    clearTimeout(timer);
+    const contentType = resp.headers.get('content-type') || '';
+    if (!resp.ok || (expectNotHtml && contentType.includes('text/html'))) {
+      throw new Error(`Invalid asset response: ${resp.status} ${contentType}`);
+    }
+    const total = Number(resp.headers.get('content-length')) || expectedBytes || 0;
+    let received = 0;
+    const resetIdle = () => {
+      clearTimeout(timer);
+      timer = setTimeout(abort, 2500);
+    };
+    if (ctrl) {
+      resetIdle();
+      let start = performance.now();
+      let baseline = 0;
+      speedTimer = setInterval(() => {
+        const now = performance.now();
+        const speed = (received - baseline) * 1000 / (now - start);
+        if ((!total || received < total * 0.8) && speed < 40 * 1024) abort();
+        start = now;
+        baseline = received;
+      }, 3000);
+    }
+
+    // Monitor GLB and audio streams too, even without a progress callback.
+    const reader = resp.body?.getReader?.();
+    let bytes;
+    if (reader) {
+      const chunks = [];
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value?.byteLength) continue;
+        if (ctrl) resetIdle();
+        chunks.push(value);
+        received += value.byteLength;
+        onProgress?.(received, total, cand.label);
+      }
+      bytes = new Uint8Array(received);
+      let offset = 0;
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+    } else {
+      bytes = new Uint8Array(await resp.arrayBuffer());
+      onProgress?.(bytes.byteLength, total, cand.label);
+    }
+    if (ctrl?.signal.aborted || !bytes.byteLength) throw new Error('Incomplete asset');
+    return { bytes, contentType };
+  } catch (err) {
+    ctrl?.abort();
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    clearInterval(speedTimer);
+  }
+}
+
 export async function fetchAssetArrayBuffer(relPath, options = {}) {
-  const { mime = 'application/octet-stream', onProgress = null, expectNotHtml = true } = options;
   const canonicalUrl = getCanonicalAssetUrl(relPath);
   const cache = await openAssetCache();
-
   if (cache) {
-    const hit = await cache.match(canonicalUrl);
-    if (hit) {
-      const ab = await hit.arrayBuffer();
-      if (ab.byteLength > 0) {
-        if (onProgress) onProgress(ab.byteLength, ab.byteLength, '本机缓存');
-        return { buffer: ab, fromCache: true, sourceLabel: '本机缓存' };
-      }
+    const hit = await cache.match(canonicalUrl).catch(() => null);
+    const ab = await hit?.arrayBuffer().catch(() => null);
+    if (ab?.byteLength) {
+      options.onProgress?.(ab.byteLength, ab.byteLength, '本机缓存');
+      return { buffer: ab, fromCache: true, sourceLabel: '本机缓存' };
     }
   }
 
-  const candidates = getCandidateAssetUrls(relPath);
-  let lastErr = null;
-
-  for (const cand of candidates) {
+  let lastErr;
+  for (const cand of getCandidateAssetUrls(relPath)) {
     try {
-      const resp = await fetchSingleWithTimeout(cand.url, cand.timeoutMs);
-      if (!resp.ok) {
-        throw new Error(`HTTP ${resp.status}`);
-      }
-      const contentType = resp.headers.get('content-type') || '';
-      if (expectNotHtml && contentType.includes('text/html')) {
-        throw new Error('Unexpected HTML response');
-      }
-
-      const headerLen = parseInt(resp.headers.get('content-length') || '0', 10);
-      let bytes;
-
-      if (resp.body && resp.body.getReader && onProgress) {
-        const reader = resp.body.getReader();
-        const chunks = [];
-        let received = 0;
-        let total = headerLen;
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (value) {
-            chunks.push(value);
-            received += value.byteLength;
-            if (received > total) total = received;
-            onProgress(received, total, cand.label);
-          }
-        }
-        bytes = new Uint8Array(received);
-        let offset = 0;
-        for (const chunk of chunks) {
-          bytes.set(chunk, offset);
-          offset += chunk.byteLength;
-        }
-      } else {
-        bytes = new Uint8Array(await resp.arrayBuffer());
-        if (onProgress) onProgress(bytes.byteLength, bytes.byteLength, cand.label);
-      }
-
-      if (bytes.byteLength === 0) {
-        throw new Error('Empty response body');
-      }
-
-      if (cand.idx >= 0) {
-        preferredMirrorIdx = cand.idx;
-      }
-
+      const { bytes, contentType } = await download(cand, options);
+      if (cand.idx >= 0) rememberMirror(cand.idx);
       if (cache) {
         const storeResp = new Response(bytes, {
-          status: 200,
           headers: {
-            'Content-Type': contentType || mime,
+            'Content-Type': contentType || options.mime || 'application/octet-stream',
             'Cache-Control': 'public, max-age=31536000, immutable',
           },
         });
         await cache.put(canonicalUrl, storeResp).catch(() => {});
       }
-
       return { buffer: bytes.buffer, fromCache: false, sourceLabel: cand.label };
     } catch (err) {
       lastErr = err;
-      // Try next mirror / fallback cleanly
     }
   }
-
-  throw lastErr || new Error(`Failed to fetch asset: ${relPath}`);
+  throw lastErr;
 }
