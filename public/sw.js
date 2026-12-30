@@ -64,7 +64,7 @@ self.addEventListener('activate', (event) => {
 });
 
 function isModel(url) {
-  return /\/(models|audio)\//.test(url.pathname);
+  return /\/(models|audio|images)\//.test(url.pathname);
 }
 
 self.addEventListener('fetch', (event) => {

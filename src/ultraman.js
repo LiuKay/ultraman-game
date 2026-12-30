@@ -848,7 +848,8 @@ export class Ultraman {
   }
 
   startMelee(preferredHand = null) {
-    if (this.isFiringBeam || this.attackTimer > 0.12 || this.dashTimer > 0) return false;
+    if (this.isFiringBeam || this.dashTimer > 0) return false;
+    if (this.attackTimer > 0.24 || (this.attackTimer > 0 && !this.attackHitApplied)) return false;
     if (this.comboResetTimer > 0 && this.attackCombo === 2 && !preferredHand) {
       this.attackCombo = 3;
     } else if (preferredHand === 'left') {
@@ -1126,6 +1127,86 @@ export class Ultraman {
     aimRigLimb(glb, 'leftForeArm', -0.18, 0.65, 0.74, rate);
     aimRigLimb(glb, 'rightArm', -0.42, -0.68, 0.60, rate);
     aimRigLimb(glb, 'rightForeArm', 0.16, 0.48, 0.86, rate);
+  }
+
+  // Snap Ultraman Dyna instantaneously into a cool hero pose for the 3D Photo Booth cutout!
+  applyPhotoPose(poseId = 'solgent') {
+    this.beamGroup.visible = false;
+    this.shieldGroup.visible = false;
+    this.transformGroup.visible = false;
+    this.punchAura.visible = false;
+    this.dashAura.material.opacity = 0;
+
+    if (this.customGLB && this.customGLB.hasRig) {
+      const glb = this.customGLB;
+      glb.wrapper.position.y = 0;
+      glb.wrapper.rotation.set(0, 0, 0);
+      glb.wrapper.updateMatrixWorld(true);
+
+      // Grounded heroic leg stance
+      aimRigLimb(glb, 'leftUpLeg', 0.2, -0.94, 0.24, 1);
+      aimRigLimb(glb, 'leftLeg', 0.15, -0.98, -0.05, 1);
+      aimRigLimb(glb, 'rightUpLeg', -0.22, -0.94, -0.16, 1);
+      aimRigLimb(glb, 'rightLeg', -0.15, -0.98, -0.08, 1);
+
+      if (poseId === 'flasher') {
+        // Pose 2: Iconic Dyna Sky-High Flasher Victory Fist!
+        rotateRigBone(glb, 'spine1', -0.06, 0.14, 0.04, 1);
+        rotateRigBone(glb, 'spine2', -0.05, 0.12, 0.04, 1);
+        rotateRigBone(glb, 'head', -0.08, -0.18, 0, 1);
+        aimRigLimb(glb, 'rightArm', -0.24, 0.88, 0.4, 1);
+        aimRigLimb(glb, 'rightForeArm', -0.12, 0.96, 0.25, 1);
+        aimRigLimb(glb, 'leftArm', 0.52, -0.78, 0.34, 1);
+        aimRigLimb(glb, 'leftForeArm', -0.15, 0.36, 0.92, 1);
+      } else if (poseId === 'hero') {
+        // Pose 3: Cool Tokusatsu Hero Martial Guard (one arm forward-high, one hand braced low!)
+        rotateRigBone(glb, 'spine1', 0.06, -0.26, 0.04, 1);
+        rotateRigBone(glb, 'spine2', 0.05, -0.2, 0.04, 1);
+        rotateRigBone(glb, 'head', -0.04, 0.36, 0, 1);
+        aimRigLimb(glb, 'rightArm', -0.48, -0.18, 0.86, 1);
+        aimRigLimb(glb, 'rightForeArm', 0.18, 0.62, 0.76, 1);
+        aimRigLimb(glb, 'leftArm', 0.55, -0.78, 0.28, 1);
+        aimRigLimb(glb, 'leftForeArm', -0.35, -0.45, 0.82, 1);
+      } else {
+        // Pose 1: Movie-Accurate Ultraman Dyna Solgent Beam L-Pose (clear cross right in front of chest!)
+        rotateRigBone(glb, 'spine1', 0.05, -0.16, 0, 1);
+        rotateRigBone(glb, 'spine2', 0.04, -0.1, 0, 1);
+        rotateRigBone(glb, 'head', -0.04, 0.22, 0, 1);
+        aimRigLimb(glb, 'rightArm', 0.22, -0.34, 0.91, 1);
+        aimRigLimb(glb, 'rightForeArm', 0.06, 0.96, 0.27, 1);
+        aimRigLimb(glb, 'leftArm', -0.36, -0.38, 0.85, 1);
+        aimRigLimb(glb, 'leftForeArm', -0.96, 0.05, 0.28, 1);
+      }
+      glb.wrapper.updateMatrixWorld(true);
+      return;
+    }
+
+    if (this.body) {
+      this._updateProceduralMaterials(0);
+      this.body.position.y = 0;
+      if (poseId === 'flasher') {
+        this.torso.rotation.set(-0.08, 0.15, 0);
+        this.head.rotation.set(-0.1, -0.15, 0);
+        this.rightArm.shoulder.rotation.set(-2.6, 0, -0.25);
+        this.rightArm.elbow.rotation.set(-0.2, 0, 0);
+        this.leftArm.shoulder.rotation.set(-0.6, 0.25, 0.45);
+        this.leftArm.elbow.rotation.set(-1.3, 0, 0);
+      } else if (poseId === 'hero') {
+        this.torso.rotation.set(0.06, -0.2, 0);
+        this.head.rotation.set(-0.04, 0.22, 0);
+        this.rightArm.shoulder.rotation.set(-1.2, -0.15, -0.3);
+        this.rightArm.elbow.rotation.set(-1.1, 0, 0);
+        this.leftArm.shoulder.rotation.set(-0.9, 0.25, 0.42);
+        this.leftArm.elbow.rotation.set(-1.05, 0, 0);
+      } else {
+        this.torso.rotation.set(0.06, -0.18, 0);
+        this.head.rotation.set(-0.04, 0.18, 0);
+        this.rightArm.shoulder.rotation.set(-1.48, 0.18, -0.18);
+        this.rightArm.elbow.rotation.set(-1.48, 0, 0);
+        this.leftArm.shoulder.rotation.set(-1.15, -0.68, 0.45);
+        this.leftArm.elbow.rotation.set(-0.25, 0, 1.38);
+      }
+    }
   }
 
   _updateProceduralMaterials(time) {

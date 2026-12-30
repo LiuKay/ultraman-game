@@ -139,21 +139,41 @@ export class SoundEngine {
   }
 
   stopBeam() {
-    if (!this.beamNodes || !this.ctx) return;
-    const now = this.ctx.currentTime;
+    if (!this.beamNodes) return;
     const { masterGain, osc1, osc2, lfo, sub } = this.beamNodes;
     this.beamNodes = null;
+    const now = this.ctx ? this.ctx.currentTime : 0;
+
     try {
       masterGain.gain.cancelScheduledValues(now);
-      masterGain.gain.setValueAtTime(masterGain.gain.value, now);
-      masterGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
-      osc1.stop(now + 0.15);
-      osc2.stop(now + 0.15);
-      lfo.stop(now + 0.15);
-      sub.stop(now + 0.15);
+      const curGain = Math.max(0.0001, masterGain.gain.value || 0.0001);
+      masterGain.gain.setValueAtTime(curGain, now);
+      masterGain.gain.linearRampToValueAtTime(0.0001, now + 0.12);
     } catch {
-      // Ignore already-stopped nodes
+      try {
+        masterGain.gain.value = 0;
+      } catch {
+        // ignore
+      }
     }
+
+    const stopAt = now + 0.14;
+    for (const node of [osc1, osc2, lfo, sub]) {
+      try {
+        node.stop(stopAt);
+      } catch {
+        // Ignore already-stopped nodes
+      }
+    }
+
+    // Guarantee full hardware audio disconnect even if AudioContext was suspended/resumed
+    setTimeout(() => {
+      try {
+        masterGain.disconnect();
+      } catch {
+        // ignore
+      }
+    }, 180);
   }
 
   playKaijuRoar() {

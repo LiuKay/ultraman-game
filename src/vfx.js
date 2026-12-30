@@ -326,46 +326,129 @@ export class VFXManager {
     });
   }
 
-  // Heroic flying Energy Punch Wave / Ultra Slash from Ultraman's fist!
-  spawnPunchWave(origin, targetPos, isBig = false, onHitKaiju = null, onSmashBoulder = null) {
+  // Sculpt a razor-sharp curved crescent energy blade (月牙弯刀 / 手刀光波) geometry pointing forward (+Z)
+  _createCrescentBladeGeo(radius, thickness, depth) {
+    const shape = new THREE.Shape();
+    const outerSpan = Math.PI * 0.78;
+    const steps = 24;
+
+    // Outer leading edge arc (curving forward in +Y of 2D shape -> rotated to +Z in 3D!)
+    for (let i = 0; i <= steps; i++) {
+      const a = -outerSpan * 0.5 + (outerSpan * i) / steps;
+      const x = Math.sin(a) * radius;
+      const y = Math.cos(a) * radius;
+      if (i === 0) shape.moveTo(x, y);
+      else shape.lineTo(x, y);
+    }
+
+    // Inner trailing concave arc tapering smoothly into sharp crescent tips!
+    const innerR = radius * 0.94;
+    const innerOffset = thickness;
+    for (let i = steps; i >= 0; i--) {
+      const a = -outerSpan * 0.5 + (outerSpan * i) / steps;
+      const t = Math.sin((i / steps) * Math.PI); // 0 at tips, 1 at center
+      const x = Math.sin(a) * (radius - (radius - innerR) * t);
+      const y = Math.cos(a) * radius - innerOffset * Math.pow(t, 0.85);
+      shape.lineTo(x, y);
+    }
+    shape.closePath();
+
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth,
+      bevelEnabled: true,
+      bevelThickness: depth * 0.35,
+      bevelSize: thickness * 0.08,
+      bevelSegments: 2,
+      curveSegments: 16,
+    });
+    // Center along Z thickness and rotate so crescent curves forward along +Z (facing target)
+    geo.translate(0, -radius * 0.55, -depth * 0.5);
+    geo.rotateX(Math.PI / 2);
+    return geo;
+  }
+
+  // Heroic Ultraman Crescent Hand-Blade Energy Slash (弯刀型手刀光波!)
+  spawnPunchWave(origin, targetPos, isBig = false, onHitKaiju = null, onSmashBoulder = null, handSide = 'right') {
     const group = new THREE.Group();
     group.position.copy(origin);
 
     const dir = new THREE.Vector3().subVectors(targetPos, origin).normalize();
     group.lookAt(targetPos);
 
-    const waveColor = isBig ? 0x38f2ff : 0xffdf5e;
-    const outerRing = new THREE.Mesh(
-      new THREE.TorusGeometry(isBig ? 1.65 : 1.22, isBig ? 0.24 : 0.17, 10, 26),
-      new THREE.MeshBasicMaterial({
-        color: waveColor,
-        transparent: true,
-        opacity: 0.94,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    group.add(outerRing);
+    if (!this._crescentSmallGeo) {
+      this._crescentSmallGeo = this._createCrescentBladeGeo(2.05, 0.68, 0.14);
+      this._crescentSmallCoreGeo = this._createCrescentBladeGeo(2.0, 0.32, 0.2);
+      this._crescentBigGeo = this._createCrescentBladeGeo(2.75, 0.88, 0.18);
+      this._crescentBigCoreGeo = this._createCrescentBladeGeo(2.7, 0.42, 0.24);
+    }
 
-    const coreSphere = new THREE.Mesh(
-      this.sphereGeo,
-      new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.88,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    coreSphere.scale.set(isBig ? 1.05 : 0.74, isBig ? 1.05 : 0.74, isBig ? 1.9 : 1.35);
-    group.add(coreSphere);
+    const buildSlashBlade = (rollAngle, big) => {
+      const bladeWrap = new THREE.Group();
+      bladeWrap.rotation.z = rollAngle;
+
+      const bladeColor = big ? 0x00d9ff : 0xffb800;
+      const glowColor = big ? 0x6ef6ff : 0xfff078;
+
+      // High-contrast solid luminous outer crescent (pops clearly against bright daytime blue sky!)
+      const mainBlade = new THREE.Mesh(
+        big ? this._crescentBigGeo : this._crescentSmallGeo,
+        new THREE.MeshBasicMaterial({
+          color: bladeColor,
+          transparent: true,
+          opacity: 0.94,
+          side: THREE.DoubleSide,
+        })
+      );
+      bladeWrap.add(mainBlade);
+
+      // Razor-white inner cutting edge
+      const coreBlade = new THREE.Mesh(
+        big ? this._crescentBigCoreGeo : this._crescentSmallCoreGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.96,
+          side: THREE.DoubleSide,
+        })
+      );
+      coreBlade.position.z = 0.08;
+      bladeWrap.add(coreBlade);
+
+      // Soft additive luminous aura halo wrapping the crescent blade
+      const auraBlade = new THREE.Mesh(
+        big ? this._crescentBigGeo : this._crescentSmallGeo,
+        new THREE.MeshBasicMaterial({
+          color: glowColor,
+          transparent: true,
+          opacity: 0.52,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+      );
+      auraBlade.scale.set(1.16, 1.35, 1.12);
+      bladeWrap.add(auraBlade);
+
+      return bladeWrap;
+    };
+
+    if (isBig) {
+      // Twin crossed Ultra Crescent X-Slash for heavy 3rd combo!
+      group.add(buildSlashBlade(0.46, true));
+      group.add(buildSlashBlade(-0.46, true));
+    } else {
+      // Dynamic diagonal karate hand-blade slash tilted by left/right hand!
+      const tilt = handSide === 'left' ? 0.38 : -0.38;
+      group.add(buildSlashBlade(tilt, false));
+    }
 
     this.scene.add(group);
     this.punchWaves.push({
       group,
-      vel: dir.multiplyScalar(40),
+      vel: dir.multiplyScalar(isBig ? 29 : 27),
       targetPos: targetPos.clone(),
-      life: 0.9,
+      life: 1.15,
+      trailAccum: 0,
       isBig,
       onHitKaiju,
       onSmashBoulder,
@@ -541,7 +624,14 @@ export class VFXManager {
       const pw = this.punchWaves[i];
       pw.life -= dt;
       pw.group.position.addScaledVector(pw.vel, dt);
-      pw.group.rotation.z += dt * 12;
+      // Expand crescent slash slightly as it surges forward like a classic Ultraman hand-blade wave!
+      const grow = 1 + (1.15 - pw.life) * 0.28;
+      pw.group.scale.set(grow, 1, grow);
+      pw.trailAccum = (pw.trailAccum || 0) + dt;
+      if (pw.trailAccum >= 0.025) {
+        pw.trailAccum = 0;
+        this.spawnSparks(pw.group.position, pw.isBig ? 0x38f2ff : 0xffd238, 2, 5.5);
+      }
 
       // Smash thrown boulders mid-air!
       let smashedBoulder = false;

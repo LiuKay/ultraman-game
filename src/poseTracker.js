@@ -141,8 +141,10 @@ export class UpperBodyPoseTracker {
     this._inferring = false;
 
     this.smoothLm = null;
-    this.wristHistory = []; // Rolling ~160ms smoothed wrist history (zero false-positive punches!)
+    this.wristHistory = []; // Rolling ~200ms smoothed wrist history (zero false-positive punches!)
     this.prevShoulderY = null;
+    this._roi = null; // Smoothed smart crop box in video pixels to 2x zoom in on small kids!
+    this._lostFrames = 0;
 
     this.calibrated = false;
     this.calib = {
@@ -420,6 +422,8 @@ export class UpperBodyPoseTracker {
       this.calibrated = false;
       this.smoothLm = null;
       this.wristHistory = [];
+      this._roi = null;
+      this._lostFrames = 0;
       this.beamHoldTime = 0;
       this.beamReleaseGrace = 0;
       this.punchSuppressBeamTimer = 0;
@@ -522,18 +526,33 @@ export class UpperBodyPoseTracker {
     try {
       const vw = this.video.videoWidth || 640;
       const vh = this.video.videoHeight || 480;
-      const side = Math.max(vw, vh);
-      const scale = INPUT_SIZE / side;
-      const dw = vw * scale;
-      const dh = vh * scale;
-      const dx = (INPUT_SIZE - dw) * 0.5;
-      const dy = (INPUT_SIZE - dh) * 0.5;
+      const fullSide = Math.max(vw, vh);
 
-      // Aspect-preserving letterbox draw onto 192x192 offscreen canvas (respects iOS Safari orientation!)
+      // Use smoothed smart ROI crop around the child so MoveNet 192x192 gets ~2x sharper resolution!
+      const cx = this._roi ? this._roi.cx : vw * 0.5;
+      const cy = this._roi ? this._roi.cy : vh * 0.5;
+      const cropSize = this._roi ? this._roi.size : fullSide;
+      const cropLeft = cx - cropSize * 0.5;
+      const cropTop = cy - cropSize * 0.5;
+
+      // Clamp source rect strictly inside [0..vw, 0..vh] (100% iOS Safari drawImage safe!)
+      const srcX0 = clamp(cropLeft, 0, vw);
+      const srcY0 = clamp(cropTop, 0, vh);
+      const srcX1 = clamp(cropLeft + cropSize, 0, vw);
+      const srcY1 = clamp(cropTop + cropSize, 0, vh);
+      const srcW = Math.max(1, srcX1 - srcX0);
+      const srcH = Math.max(1, srcY1 - srcY0);
+
+      const scale = INPUT_SIZE / cropSize;
+      const dstX = (srcX0 - cropLeft) * scale;
+      const dstY = (srcY0 - cropTop) * scale;
+      const dstW = srcW * scale;
+      const dstH = srcH * scale;
+
       const ictx = this._inputCtx;
       ictx.fillStyle = '#000';
       ictx.fillRect(0, 0, INPUT_SIZE, INPUT_SIZE);
-      ictx.drawImage(this.video, dx, dy, dw, dh);
+      ictx.drawImage(this.video, srcX0, srcY0, srcW, srcH, dstX, dstY, dstW, dstH);
 
       const tf = this._tf;
       const outTensor = tf.tidy(() => {
@@ -547,17 +566,18 @@ export class UpperBodyPoseTracker {
 
       if (!this.active) return;
 
-      // Convert MoveNet [1, 1, 17, 3] (y, x, score) back from letterboxed 192x192 to original video [0..1]
+      // Map MoveNet [1, 1, 17, 3] (y, x, score) from ROI 192x192 back to full video [0..1]
       const keypoints = new Array(17);
       for (let i = 0; i < 17; i++) {
         const ky = rawData[i * 3];
         const kx = rawData[i * 3 + 1];
         const score = rawData[i * 3 + 2];
-        const vx = clamp((kx * INPUT_SIZE - dx) / dw, 0, 1);
-        const vy = clamp((ky * INPUT_SIZE - dy) / dh, 0, 1);
+        const vx = clamp((cropLeft + kx * cropSize) / vw, 0, 1);
+        const vy = clamp((cropTop + ky * cropSize) / vh, 0, 1);
         keypoints[i] = { x: vx, y: vy, score };
       }
 
+      this._updateSmartRoi(keypoints, vw, vh);
       this._processLandmarks(keypoints, frameDt);
       this._drawVisorOverlay();
     } catch (err) {
@@ -565,6 +585,74 @@ export class UpperBodyPoseTracker {
       this.state.gestureLabel = '⚠️ 姿态识别帧异常，正在自动恢复...';
     } finally {
       this._inferring = false;
+    }
+  }
+
+  _updateSmartRoi(keypoints, vw, vh) {
+    const ls = keypoints[LM.L_SHOULDER];
+    const rs = keypoints[LM.R_SHOULDER];
+    const nose = keypoints[LM.NOSE];
+    if (!ls || !rs || (ls.score < 0.22 && rs.score < 0.22)) {
+      this._lostFrames += 1;
+      if (this._lostFrames >= 4) {
+        this._roi = null;
+      }
+      return;
+    }
+
+    this._lostFrames = 0;
+    const upperIndices = [
+      LM.NOSE,
+      LM.L_SHOULDER,
+      LM.R_SHOULDER,
+      LM.L_ELBOW,
+      LM.R_ELBOW,
+      LM.L_WRIST,
+      LM.R_WRIST,
+      LM.L_HIP,
+      LM.R_HIP,
+    ];
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const idx of upperIndices) {
+      const p = keypoints[idx];
+      if (!p || p.score < 0.2) continue;
+      const px = p.x * vw;
+      const py = p.y * vh;
+      if (px < minX) minX = px;
+      if (px > maxX) maxX = px;
+      if (py < minY) minY = py;
+      if (py > maxY) maxY = py;
+    }
+    if (!Number.isFinite(minX)) return;
+
+    const shoulderPx = Math.hypot((ls.x - rs.x) * vw, (ls.y - rs.y) * vh);
+    const fullSide = Math.max(vw, vh);
+    const minCrop = Math.min(vw, vh) * 0.56;
+
+    // Generous crop around the child so high raised hands & wide punches never leave the ROI!
+    const span = Math.max(maxX - minX, maxY - minY, shoulderPx * 4.4);
+    const targetSize = clamp(span * 1.55, minCrop, fullSide);
+
+    const midShoulderX = ((ls.x + rs.x) * 0.5) * vw;
+    const midShoulderY = ((ls.y + rs.y) * 0.5) * vh;
+    const noseBiasY = nose && nose.score > 0.2 ? nose.y * vh : midShoulderY - shoulderPx * 0.6;
+    const targetCx = clamp(midShoulderX * 0.6 + ((minX + maxX) * 0.5) * 0.4, 0, vw);
+    const targetCy = clamp(
+      (midShoulderY * 0.55 + noseBiasY * 0.2 + ((minY + maxY) * 0.5) * 0.25),
+      0,
+      vh
+    );
+
+    if (!this._roi) {
+      this._roi = { cx: targetCx, cy: targetCy, size: targetSize };
+    } else {
+      const alpha = 0.16;
+      this._roi.cx += (targetCx - this._roi.cx) * alpha;
+      this._roi.cy += (targetCy - this._roi.cy) * alpha;
+      this._roi.size += (targetSize - this._roi.size) * alpha;
     }
   }
 
@@ -582,10 +670,11 @@ export class UpperBodyPoseTracker {
         const s = this.smoothLm[i];
         const m = mirrored[i];
         const delta = Math.hypot(m.mx - s.mx, m.my - s.my);
-        const alpha = clamp(0.32 + delta * 3.8, 0.32, 0.68);
+        // Responsive smoothing so fast kid arm swings aren't damped away while still filtering idle jitter!
+        const alpha = clamp(0.38 + delta * 4.8, 0.38, 0.84);
         s.mx += (m.mx - s.mx) * alpha;
         s.my += (m.my - s.my) * alpha;
-        s.vis = s.vis * 0.35 + m.vis * 0.65;
+        s.vis = s.vis * 0.3 + m.vis * 0.7;
       }
     }
 
@@ -598,7 +687,8 @@ export class UpperBodyPoseTracker {
     const lw = lm[LM.L_WRIST];
     const rw = lm[LM.R_WRIST];
 
-    if ((ls.vis < 0.25 && rs.vis < 0.25) || dist2D(ls, rs) < 0.05) {
+    // Kid-friendly shoulder detection (works even when a small child stands 2m back from an iPad!)
+    if ((ls.vis < 0.18 && rs.vis < 0.18) || dist2D(ls, rs) < 0.032) {
       this.state.detected = false;
       this.state.beamActive = false;
       this.state.beamChargeProgress = 0;
@@ -616,7 +706,8 @@ export class UpperBodyPoseTracker {
 
     const centerX = (ls.mx + rs.mx) * 0.5;
     const shoulderY = (ls.my + rs.my) * 0.5;
-    const sw = Math.max(0.09, dist2D(ls, rs));
+    // Lower clamp (0.045 instead of 0.09) so small children aren't penalized on speed & reach!
+    const sw = Math.max(0.045, dist2D(ls, rs));
 
     if (!this.calibrated) {
       this.calib.centerX = centerX;
@@ -625,7 +716,7 @@ export class UpperBodyPoseTracker {
       this.calibrated = true;
     }
 
-    // Record smoothed wrist snapshot into rolling ~160ms history window
+    // Record smoothed wrist snapshot into rolling ~200ms history window
     const nowSec = performance.now() / 1000;
     const snap = {
       t: nowSec,
@@ -648,77 +739,95 @@ export class UpperBodyPoseTracker {
     }
 
     const prevSnap = this.wristHistory.length >= 2 ? this.wristHistory[this.wristHistory.length - 2] : snap;
-    const oldSnap = this.wristHistory[0];
     const recentDt = Math.max(0.02, snap.t - prevSnap.t);
 
     const leftSpeedNorm = Math.hypot(snap.l.mx - prevSnap.l.mx, snap.l.my - prevSnap.l.my) / (recentDt * sw);
     const rightSpeedNorm = Math.hypot(snap.r.mx - prevSnap.r.mx, snap.r.my - prevSnap.r.my) / (recentDt * sw);
 
-    // --- 1. Transform Raise-Hand Ritual + Jump & Hands-Free Restart Gesture ---
+    // Measure peak displacement & path travel across the rolling window (catches fast out-and-back kid punches!)
+    const measureWindowMotion = (sideKey) => {
+      let maxDisp = 0;
+      let pathTravel = 0;
+      let maxExtGain = 0;
+      const cur = snap[sideKey];
+      for (let i = 0; i < this.wristHistory.length; i++) {
+        const h = this.wristHistory[i][sideKey];
+        const d = Math.hypot(cur.mx - h.mx, cur.my - h.my) / sw;
+        if (d > maxDisp) maxDisp = d;
+        const eg = cur.ext - h.ext;
+        if (eg > maxExtGain) maxExtGain = eg;
+        if (i > 0) {
+          const prev = this.wristHistory[i - 1][sideKey];
+          pathTravel += Math.hypot(h.mx - prev.mx, h.my - prev.my) / sw;
+        }
+      }
+      return { maxDisp, pathTravel, maxExtGain };
+    };
+
+    // --- 1. Kid-Friendly Transform Raise-Hand Ritual + Jump & Hands-Free Restart Gesture ---
     const oneHandHigh =
-      (lw.my < nose.my - 0.08 * sw && lw.vis > 0.3) ||
-      (rw.my < nose.my - 0.08 * sw && rw.vis > 0.3);
+      (lw.my < nose.my + 0.05 * sw && lw.vis > 0.2) ||
+      (rw.my < nose.my + 0.05 * sw && rw.vis > 0.2);
     if (oneHandHigh) {
       this.oneHandHighTime += frameDt;
     } else {
-      this.oneHandHighTime = Math.max(0, this.oneHandHighTime - frameDt * 2.2);
+      this.oneHandHighTime = Math.max(0, this.oneHandHighTime - frameDt * 1.8);
     }
-    this.state.transformRaiseProgress = clamp(this.oneHandHighTime / 0.85, 0, 1);
+    this.state.transformRaiseProgress = clamp(this.oneHandHighTime / 0.65, 0, 1);
 
     const handsHigh =
-      lw.my < nose.my - 0.14 * sw &&
-      rw.my < nose.my - 0.14 * sw &&
-      lw.vis > 0.32 &&
-      rw.vis > 0.32;
+      lw.my < nose.my - 0.04 * sw &&
+      rw.my < nose.my - 0.04 * sw &&
+      lw.vis > 0.22 &&
+      rw.vis > 0.22;
 
     if (handsHigh) {
       this.handsHighHoldTime += frameDt;
     } else {
-      this.handsHighHoldTime = Math.max(0, this.handsHighHoldTime - frameDt * 2.5);
+      this.handsHighHoldTime = Math.max(0, this.handsHighHoldTime - frameDt * 2.2);
     }
-    this.state.handsRaisedProgress = clamp(this.handsHighHoldTime / 1.15, 0, 1);
+    this.state.handsRaisedProgress = clamp(this.handsHighHoldTime / 1.05, 0, 1);
 
     const shoulderRiseVel =
       this.prevShoulderY !== null ? (this.prevShoulderY - shoulderY) / frameDt : 0;
     const bodyHop =
       !this.state.beamActive &&
-      shoulderY < this.calib.shoulderY - 0.34 * sw &&
-      shoulderRiseVel > 0.48;
+      shoulderY < this.calib.shoulderY - 0.28 * sw &&
+      shoulderRiseVel > 0.42;
 
     if ((handsHigh || bodyHop) && this.jumpCooldown <= 0 && !this.state.beamActive) {
       this._pendingJump = true;
-      this.jumpCooldown = 0.78;
+      this.jumpCooldown = 0.72;
       this._setBanner(handsHigh ? '🦘 双手高举 · 跳跃！' : '🦘 起跳躲避！', 'jump', 0.55);
     }
 
-    // --- 2. RESPONSIVE SOLGENT BEAM POSE GEOMETRY (Evaluated first so entering L/X-pose never misfires as a punch!) ---
-    const elbowsTracked = le.vis > 0.22 && re.vis > 0.22;
+    // --- 2. SOLGENT BEAM POSE GEOMETRY ---
+    const elbowsTracked = le.vis > 0.18 && re.vis > 0.18;
     const wristsVisOk =
-      lw.vis > 0.14 &&
-      rw.vis > 0.14 &&
-      (lw.vis > 0.26 || rw.vis > 0.26 || elbowsTracked);
+      lw.vis > 0.12 &&
+      rw.vis > 0.12 &&
+      (lw.vis > 0.22 || rw.vis > 0.22 || elbowsTracked);
 
-    // Allow the upright hand in classic Ultraman L-pose to reach forehead/above-nose height (as long as NOT both hands overhead!)
     const wristsInBeamZone =
       !handsHigh &&
       wristsVisOk &&
-      lw.my < shoulderY + 0.88 * sw &&
-      rw.my < shoulderY + 0.88 * sw &&
+      lw.my < shoulderY + 0.9 * sw &&
+      rw.my < shoulderY + 0.9 * sw &&
       lw.my > nose.my - 0.98 * sw &&
       rw.my > nose.my - 0.98 * sw;
 
     const forearmDist = segmentDistance2D(le.mx, le.my, lw.mx, lw.my, re.mx, re.my, rw.mx, rw.my);
     const wristDist = dist2D(lw, rw);
-    const crossTol = this.beamMode ? 0.58 : 0.48;
+    const crossTol = this.beamMode ? 0.58 : 0.46;
     const forearmsCrossed =
       forearmDist < crossTol * sw ||
-      wristDist < (this.beamMode ? 0.78 : 0.64) * sw ||
-      (lw.mx > rw.mx - 0.14 * sw && Math.abs(lw.my - rw.my) < 0.78 * sw);
+      wristDist < (this.beamMode ? 0.78 : 0.58) * sw ||
+      (lw.mx > rw.mx - 0.12 * sw && Math.abs(lw.my - rw.my) < 0.76 * sw);
 
-    // Classic Ultraman / Dyna Solgent Beam L-pose
+    // Classic Ultraman / Dyna Solgent Beam L-pose (works ANYTIME during battle!)
     const rightVert = re.my - rw.my > 0.14 * sw && Math.abs(rw.mx - re.mx) < 0.72 * sw;
     const leftVert = le.my - lw.my > 0.14 * sw && Math.abs(lw.mx - le.mx) < 0.72 * sw;
-    const lProx = this.beamMode ? 1.05 : 0.9;
+    const lProx = this.beamMode ? 1.08 : 0.92;
     const lPoseCompact =
       (rightVert &&
         (dist2D(lw, re) < lProx * sw ||
@@ -729,56 +838,62 @@ export class UpperBodyPoseTracker {
           dist2D(rw, lw) < lProx * sw ||
           Math.abs(rw.mx - centerX) < 0.48 * sw));
 
+    // Allow chest-center compact pose anytime ONLY when hands are clearly still (never blocks moving punches!)
+    const handsCalm = leftSpeedNorm < 0.85 && rightSpeedNorm < 0.85;
     const wristsAtChestCenter =
-      Math.abs(lw.mx - centerX) < 0.46 * sw &&
-      Math.abs(rw.mx - centerX) < 0.46 * sw &&
-      wristDist < (this.beamMode ? 0.92 : 0.76) * sw &&
-      Math.abs(lw.my - shoulderY) < 0.72 * sw &&
-      Math.abs(rw.my - shoulderY) < 0.72 * sw;
+      (this.beamMode || handsCalm) &&
+      Math.abs(lw.mx - centerX) < 0.48 * sw &&
+      Math.abs(rw.mx - centerX) < 0.48 * sw &&
+      wristDist < (this.beamMode ? 0.94 : 0.78) * sw &&
+      Math.abs(lw.my - shoulderY) < 0.76 * sw &&
+      Math.abs(rw.my - shoulderY) < 0.76 * sw;
 
     const beamPoseGeometry = wristsInBeamZone && (forearmsCrossed || lPoseCompact || wristsAtChestCenter);
 
-    // --- 3. ZERO-FALSE-POSITIVE PUNCH DETECTION (Multi-frame smoothed 2D displacement + arm extension!) ---
-    if (snap.l.ext < 0.78 && leftSpeedNorm < 0.9) this.leftNeedsRetract = false;
-    if (snap.r.ext < 0.78 && rightSpeedNorm < 0.9) this.rightNeedsRetract = false;
+    // --- 3. KID-SENSITIVE, ZERO-IDLE-FALSE-POSITIVE PUNCH DETECTION ---
+    if (snap.l.ext < 0.82 && leftSpeedNorm < 0.85) this.leftNeedsRetract = false;
+    if (snap.r.ext < 0.82 && rightSpeedNorm < 0.85) this.rightNeedsRetract = false;
 
-    if (!this.beamMode && !beamPoseGeometry && !this.state.beamActive && !handsHigh && this.wristHistory.length >= 4) {
-      const checkDeliberatePunch = (cur, old, elbowLm, shoulderLm, speedNorm, cooldown, needsRetract) => {
+    // Only an active locked beam or steady beam charge suppresses punches; fast waving ALWAYS punches!
+    const beamBlockingPunch =
+      this.beamMode || this.state.beamActive || (beamPoseGeometry && handsCalm && this.beamHoldTime > 0.14);
+
+    if (!beamBlockingPunch && !handsHigh && this.wristHistory.length >= 3) {
+      const checkKidPunch = (sideKey, cur, elbowLm, shoulderLm, speedNorm, cooldown, needsRetract) => {
         if (cooldown > 0 || needsRetract) return false;
-        if (cur.vis < 0.36 || old.vis < 0.28 || elbowLm.vis < 0.28 || shoulderLm.vis < 0.28) {
+        if (cur.vis < 0.18 || (elbowLm.vis < 0.16 && shoulderLm.vis < 0.2)) {
           return false;
         }
-        // Hand must be actively raised in combat zone (not hanging at sides or resting on desk!)
-        if (cur.my > shoulderY + 0.62 * sw) return false;
+        // Hand must be above waist/desk area
+        if (cur.my > shoulderY + 0.88 * sw) return false;
 
-        const disp2DNorm = Math.hypot(cur.mx - old.mx, cur.my - old.my) / sw;
-        const extDelta = cur.ext - old.ext;
+        const { maxDisp, pathTravel, maxExtGain } = measureWindowMotion(sideKey);
 
-        const minDisp = this.barrageMode ? 0.29 : 0.38;
-        const minSpeed = this.barrageMode ? 1.35 : 1.7;
+        const minDisp = this.barrageMode ? 0.2 : 0.26;
+        const minSpeed = this.barrageMode ? 0.92 : 1.18;
 
-        // Deliberate outward/upward/cross punch swing
+        // Pattern A: Clear arm swing / wave / uppercut (works for wide OR compact kid arms!)
         const clearSwing =
-          disp2DNorm > minDisp &&
+          maxDisp > minDisp &&
           speedNorm > minSpeed &&
-          cur.ext > 0.74 &&
-          extDelta > 0.08;
+          (cur.ext > 0.56 || maxExtGain > 0.06);
 
-        // Crisp forward/rapid jab surge (even when punching toward camera with moderate 2D extension)
-        const clearRapidJab =
-          disp2DNorm > (this.barrageMode ? 0.34 : 0.44) &&
-          speedNorm > (this.barrageMode ? 1.85 : 2.3) &&
-          cur.ext > 0.52;
+        // Pattern B: Energetic forward/vertical punch burst (catches fast out-and-back kid jabs!)
+        const clearBurst =
+          pathTravel > (this.barrageMode ? 0.34 : 0.44) &&
+          maxDisp > (this.barrageMode ? 0.17 : 0.22) &&
+          speedNorm > (this.barrageMode ? 1.15 : 1.45) &&
+          cur.ext > 0.34;
 
-        return clearSwing || clearRapidJab;
+        return clearSwing || clearBurst;
       };
 
-      const punchCd = this.barrageMode ? 0.34 : 0.48;
+      const punchCd = this.barrageMode ? 0.3 : 0.42;
 
       if (
-        checkDeliberatePunch(
+        checkKidPunch(
+          'l',
           snap.l,
-          oldSnap.l,
           le,
           ls,
           leftSpeedNorm,
@@ -789,13 +904,13 @@ export class UpperBodyPoseTracker {
         this._pendingPunch = 'left';
         this.leftPunchCooldown = punchCd;
         this.leftNeedsRetract = !this.barrageMode;
-        this.punchSuppressBeamTimer = 0.42;
+        this.punchSuppressBeamTimer = 0.38;
         this.beamHoldTime = 0;
         this._setBanner('🥊 左重拳光波！', 'punch', 0.42);
       } else if (
-        checkDeliberatePunch(
+        checkKidPunch(
+          'r',
           snap.r,
-          oldSnap.r,
           re,
           rs,
           rightSpeedNorm,
@@ -806,15 +921,15 @@ export class UpperBodyPoseTracker {
         this._pendingPunch = 'right';
         this.rightPunchCooldown = punchCd;
         this.rightNeedsRetract = !this.barrageMode;
-        this.punchSuppressBeamTimer = 0.42;
+        this.punchSuppressBeamTimer = 0.38;
         this.beamHoldTime = 0;
         this._setBanner('🥊 右重拳光波！', 'punch', 0.42);
       }
     }
 
     // --- 4. SOLGENT BEAM CHARGE & LOCK ---
-    const requiredHold = this.beamMode ? 0.15 : this.beamRequiredHoldSec;
-    const maxStillSpeed = this.beamMode ? 2.4 : 1.65;
+    const requiredHold = this.beamMode ? 0.14 : 0.2;
+    const maxStillSpeed = this.beamMode ? 2.4 : 1.7;
     const handsAreStill = leftSpeedNorm < maxStillSpeed && rightSpeedNorm < maxStillSpeed;
 
     if (beamPoseGeometry && (this.beamMode || this.punchSuppressBeamTimer <= 0)) {

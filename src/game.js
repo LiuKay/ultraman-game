@@ -8,6 +8,50 @@ import { Ultraman } from './ultraman.js';
 import { VFXManager } from './vfx.js';
 import { VoiceManager } from './voice.js';
 
+const PHOTO_POSES = [
+  {
+    id: 'solgent',
+    label: '⚡ 经典十字光线',
+    tip: '和戴拿一起摆 L / 十字光线姿势！',
+    glow: 'rgba(56, 232, 255, 0.52)',
+    image: 'images/dyna-poses/solgent.webp',
+    drawW: 318,
+    drawH: 477,
+    offsetX: 16,
+    offsetY: 16,
+  },
+  {
+    id: 'flasher',
+    label: '✊ 闪光高举右拳',
+    tip: '和戴拿一起高举拳头变身！',
+    glow: 'rgba(255, 224, 92, 0.55)',
+    image: 'images/dyna-poses/flasher.webp',
+    drawW: 318,
+    drawH: 477,
+    offsetX: 18,
+    offsetY: 16,
+  },
+  {
+    id: 'hero',
+    label: '👍 戴拿点赞合影',
+    tip: '站在左侧和戴拿一起竖起大拇指比酷！',
+    glow: 'rgba(92, 218, 255, 0.52)',
+    image: 'images/dyna-poses/hero.webp',
+    drawW: 324,
+    drawH: 486,
+    offsetX: 14,
+    offsetY: 12,
+  },
+];
+
+// Fast linear-to-sRGB LUT for crisp offscreen WebGLRenderTarget portrait readout (zero extra WebGL context!)
+const LINEAR_TO_SRGB_LUT = new Uint8Array(256);
+for (let i = 0; i < 256; i++) {
+  const linear = (i / 255) * 1.14;
+  const srgb = linear <= 0.0031308 ? linear * 12.92 : 1.055 * Math.pow(linear, 1 / 2.4) - 0.055;
+  LINEAR_TO_SRGB_LUT[i] = Math.max(0, Math.min(255, Math.round(srgb * 255)));
+}
+
 export class UltramanGame {
   constructor() {
     this.container = document.getElementById('canvas-container');
@@ -89,12 +133,17 @@ export class UltramanGame {
       beamFinishers: 0,
     };
     this.beamSparkAccum = 0;
+    this.beamDmgAccum = 0;
     this.alertTimer = 0;
     this.hitStopTimer = 0;
     this.endScreenReady = false;
     this.lastCheerCombo = 0;
     this.photoStudioMode = 'idle'; // idle | preview | captured
     this.photoSeqMemory = {};
+    this.photoPoseIndex = 0;
+    this._photoStickerImgs = {};
+    this._dynaCutoutCanvas = null;
+    this._dynaPortraitRT = null;
     this._projVec = new THREE.Vector3();
 
     this._resetEntities();
@@ -132,6 +181,7 @@ export class UltramanGame {
       photoShutterFlash: document.getElementById('photo-shutter-flash'),
       photoFilenameTag: document.getElementById('photo-filename-tag'),
       btnSnapPhoto: document.getElementById('btn-snap-photo'),
+      btnSwitchPose: document.getElementById('btn-switch-pose'),
       btnRetakePhoto: document.getElementById('btn-retake-photo'),
       btnClosePhoto: document.getElementById('btn-close-photo'),
       photoDownloadLink: document.getElementById('photo-download-link'),
@@ -329,6 +379,7 @@ export class UltramanGame {
     });
     this.ui.btnPhotoCard.addEventListener('click', () => this._openPhotoPreview());
     this.ui.btnSnapPhoto.addEventListener('click', () => this._snapHeroPhoto());
+    this.ui.btnSwitchPose.addEventListener('click', () => this._cyclePhotoPose());
     this.ui.btnRetakePhoto.addEventListener('click', () => this._openPhotoPreview());
     this.ui.btnClosePhoto.addEventListener('click', () => this._closePhotoStudio());
 
@@ -476,9 +527,12 @@ export class UltramanGame {
     this.shakeAmount = 0;
     this.hitStopTimer = 0;
     this.endScreenReady = false;
-    this.starPoints = 0;
-    this.stars = 0;
+    // Start with 60% energy (3/5 stars) so kids can fire Solgent Beam anytime right away!
+    this.starPoints = 300;
+    this.stars = 3;
+    this.ultraman.energy = 60;
     this.waveIndex = 0;
+    this.beamDmgAccum = 0;
     this.clashActive = false;
     this.clashProgress = 0.35;
     this.lastCheerCombo = 0;
@@ -630,8 +684,8 @@ export class UltramanGame {
       this.waveSubTimer = 3.2;
       this.poseTracker.setBarrageMode(true);
       this.ui.waveIcon.textContent = '🥊';
-      this.ui.waveSub.textContent = '连打攻击回合 · 攒满 5 颗星！';
-      this.ui.waveTitle.textContent = '双手交替向前挥动！发射能量光弹！';
+      this.ui.waveSub.textContent = '弯刀手刀连打 · 有能量随时可发激光！';
+      this.ui.waveTitle.textContent = '双手交替挥出手刀弯刀波，或摆十字发激光！';
       this.voice.play('wave_barrage', true);
     } else if (next === 'throw') {
       this.waveTimer = 9.5;
@@ -720,7 +774,8 @@ export class UltramanGame {
           this.kaiju.setBeamClashPose(true);
           this.sound.playKaijuRoar();
         }
-        this.clashProgress = Math.min(1.0, this.clashProgress + dt * 0.28);
+        // Slower, more epic ~4s beam clash tug-of-war so kids enjoy a longer laser blast!
+        this.clashProgress = Math.min(1.0, this.clashProgress + dt * 0.16);
         this.ui.clashBarFill.style.width = `${Math.round(this.clashProgress * 100)}%`;
 
         if (this.clashProgress >= 1.0) {
@@ -746,9 +801,9 @@ export class UltramanGame {
     this.ultraman.isFiringBeam = false;
     this.sound.stopBeam();
 
-    this.starPoints = 0;
-    this.stars = 0;
-    this.ultraman.energy = 0;
+    this.starPoints = 150;
+    this.stars = 1;
+    this.ultraman.energy = 30;
     this.stats.beamFinishers += 1;
 
     const kaijuCenter = this.kaiju.getCenterWorld();
@@ -870,11 +925,14 @@ export class UltramanGame {
 
   _endBattle(victory) {
     this.mode = victory ? 'victory' : 'defeat';
+    this.waveType = 'barrage';
     this.beamHeld = false;
     this.clashActive = false;
     this.poseTracker.setBarrageMode(false);
     this.poseTracker.setBeamMode(false);
     this.ultraman.isFiringBeam = false;
+    this.ultraman.isShielding = false;
+    this.ultraman.beamCharge = 0;
     this.ultraman.updateSpeciumVisual(
       false,
       this.ultraman.beamOriginWorld,
@@ -918,6 +976,9 @@ export class UltramanGame {
       this.ui.statBeams.textContent = `${this.stats.beamFinishers} 次`;
       this.ui.handsfreeRestart.classList.toggle('hidden', !this.motionEnabled);
       this.ui.btnPhotoCard.classList.toggle('hidden', !this.motionEnabled || !victory);
+      if (this.motionEnabled && victory) {
+        this._ensurePhotoStickersLoaded();
+      }
       this.ui.handsfreeFill.style.width = '0%';
       this.endScreenReady = true;
       this.ui.endOverlay.classList.remove('hidden');
@@ -948,9 +1009,150 @@ export class UltramanGame {
     return `ultraman-${compact}-${seqStr}.png`;
   }
 
+  _ensurePhotoStickersLoaded() {
+    for (const pose of PHOTO_POSES) {
+      if (!pose.image || this._photoStickerImgs[pose.id]) continue;
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = () => {
+        if (this.photoStudioMode === 'preview') this._renderPhotoFrame();
+      };
+      img.src = new URL(pose.image, document.baseURI).href;
+      this._photoStickerImgs[pose.id] = img;
+    }
+  }
+
+  _cyclePhotoPose() {
+    this.photoPoseIndex = (this.photoPoseIndex + 1) % PHOTO_POSES.length;
+    const pose = PHOTO_POSES[this.photoPoseIndex];
+    const sticker = this._photoStickerImgs[pose.id];
+    if (!sticker || !sticker.complete || !sticker.naturalWidth) {
+      this._renderDynaPhotoCutout();
+    }
+    this.ui.btnSwitchPose.textContent = `🦸 ${pose.label}`;
+    this.ui.photoStudioStatus.textContent = `📷 实时合影中 · ${pose.tip}`;
+    this.sound.playStarEarned();
+    this._renderPhotoFrame();
+  }
+
+  // Render a crisp transparent 3D portrait cutout of Ultraman Dyna using the existing WebGLRenderer (0 extra GPU contexts!)
+  _renderDynaPhotoCutout() {
+    const pose = PHOTO_POSES[this.photoPoseIndex] || PHOTO_POSES[0];
+    const w = 420;
+    const h = 540;
+
+    if (!this._dynaPortraitRT) {
+      this._dynaPortraitRT = new THREE.WebGLRenderTarget(w, h, {
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        format: THREE.RGBAFormat,
+        type: THREE.UnsignedByteType,
+      });
+    }
+    if (!this._dynaCutoutCanvas) {
+      this._dynaCutoutCanvas = document.createElement('canvas');
+      this._dynaCutoutCanvas.width = w;
+      this._dynaCutoutCanvas.height = h;
+    }
+
+    const u = this.ultraman;
+    const prevChildVis = this.scene.children.map((c) => c.visible);
+    const prevBg = this.scene.background;
+    const prevFog = this.scene.fog;
+    const prevTarget = this.renderer.getRenderTarget();
+    const prevClearColor = new THREE.Color();
+    this.renderer.getClearColor(prevClearColor);
+    const prevClearAlpha = this.renderer.getClearAlpha();
+    const prevShadow = this.renderer.shadowMap.enabled;
+
+    const prevPos = u.group.position.clone();
+    const prevRot = u.group.rotation.clone();
+
+    // Dedicated front studio key light so Dyna's face, eyes & metallic chest armor shine brightly in the photo!
+    const studioKey = new THREE.DirectionalLight(0xfffaf0, 1.85);
+    studioKey.position.set(2.8, 7.2, 10.5);
+    const studioRim = new THREE.DirectionalLight(0x66e8ff, 1.15);
+    studioRim.position.set(-5.0, 6.5, 4.0);
+    this.scene.add(studioKey);
+    this.scene.add(studioRim);
+
+    try {
+      for (const child of this.scene.children) {
+        if (child === u.group || child.isLight) {
+          child.visible = true;
+        } else {
+          child.visible = false;
+        }
+      }
+
+      // Position Ultraman facing camera slightly turned left toward the child on the left side of the photo!
+      u.group.position.set(0, 0, 0);
+      u.group.rotation.set(0, -0.22, 0);
+      u.applyPhotoPose(pose.id);
+      u.group.updateMatrixWorld(true);
+
+      const portraitCam = new THREE.PerspectiveCamera(36, w / h, 0.5, 40);
+      portraitCam.position.set(0.32, 5.45, 11.4);
+      portraitCam.lookAt(0, 5.05, 0);
+
+      this.scene.background = null;
+      this.scene.fog = null;
+      this.renderer.shadowMap.enabled = false;
+      this.renderer.setRenderTarget(this._dynaPortraitRT);
+      this.renderer.setClearColor(0x000000, 0);
+      this.renderer.clear(true, true, true);
+      this.renderer.render(this.scene, portraitCam);
+
+      const pixels = new Uint8Array(w * h * 4);
+      this.renderer.readRenderTargetPixels(this._dynaPortraitRT, 0, 0, w, h, pixels);
+
+      const pctx = this._dynaCutoutCanvas.getContext('2d');
+      const imgData = pctx.createImageData(w, h);
+      const dst = imgData.data;
+
+      // Flip WebGL Y-axis & apply sRGB gamma LUT while preserving crisp alpha transparency
+      for (let y = 0; y < h; y++) {
+        const srcRow = (h - 1 - y) * w * 4;
+        const dstRow = y * w * 4;
+        for (let x = 0; x < w * 4; x += 4) {
+          const a = pixels[srcRow + x + 3];
+          dst[dstRow + x + 3] = a;
+          if (a > 0) {
+            dst[dstRow + x] = LINEAR_TO_SRGB_LUT[pixels[srcRow + x]];
+            dst[dstRow + x + 1] = LINEAR_TO_SRGB_LUT[pixels[srcRow + x + 1]];
+            dst[dstRow + x + 2] = LINEAR_TO_SRGB_LUT[pixels[srcRow + x + 2]];
+          }
+        }
+      }
+      pctx.putImageData(imgData, 0, 0);
+    } finally {
+      this.scene.remove(studioKey);
+      this.scene.remove(studioRim);
+      for (let i = 0; i < prevChildVis.length && i < this.scene.children.length; i++) {
+        this.scene.children[i].visible = prevChildVis[i];
+      }
+      u.group.position.copy(prevPos);
+      u.group.rotation.copy(prevRot);
+      u.group.updateMatrixWorld(true);
+      this.scene.background = prevBg;
+      this.scene.fog = prevFog;
+      this.renderer.shadowMap.enabled = prevShadow;
+      this.renderer.setRenderTarget(prevTarget);
+      this.renderer.setClearColor(prevClearColor, prevClearAlpha);
+    }
+  }
+
   _openPhotoPreview() {
     const video = document.getElementById('webcam-video');
     if (!video || video.readyState < 2) return;
+    this.sound.stopBeam();
+
+    this._ensurePhotoStickersLoaded();
+    const pose = PHOTO_POSES[this.photoPoseIndex] || PHOTO_POSES[0];
+    const sticker = this._photoStickerImgs[pose.id];
+    if (!sticker || !sticker.complete || !sticker.naturalWidth) {
+      this._renderDynaPhotoCutout();
+    }
 
     this.photoStudioMode = 'preview';
     this.ui.photoPreviewWrap.classList.remove('hidden');
@@ -958,11 +1160,13 @@ export class UltramanGame {
     this.ui.photoPreviewImg.classList.add('hidden');
     this.ui.photoFilenameTag.classList.add('hidden');
     this.ui.btnSnapPhoto.classList.remove('hidden');
+    this.ui.btnSwitchPose.classList.remove('hidden');
+    this.ui.btnSwitchPose.textContent = `🦸 ${pose.label}`;
     this.ui.photoDownloadLink.classList.add('hidden');
     this.ui.btnRetakePhoto.classList.add('hidden');
     this.ui.btnPhotoCard.classList.add('hidden');
     this.ui.handsfreeRestart.classList.add('hidden');
-    this.ui.photoStudioStatus.textContent = '📷 实时取景中 · 摆好酷炫姿势再点「咔嚓拍照」！';
+    this.ui.photoStudioStatus.textContent = `📷 实时合影中 · ${pose.tip}`;
     this.ui.handsfreeFill.style.width = '0%';
     this._renderPhotoFrame();
   }
@@ -1009,6 +1213,42 @@ export class UltramanGame {
     ctx.scale(-1, 1);
     ctx.drawImage(video, sx, sy, sw, sh, 0, 0, cw, ch);
     ctx.restore();
+
+    // Composite high-detail tokusatsu Ultraman Dyna portrait on the right side (falls back to 3D cutout while loading)
+    const pose = PHOTO_POSES[this.photoPoseIndex] || PHOTO_POSES[0];
+    const stickerImg = this._photoStickerImgs[pose.id];
+    const hasSticker = Boolean(stickerImg && stickerImg.complete && stickerImg.naturalWidth > 0);
+    const portraitSource = hasSticker ? stickerImg : this._dynaCutoutCanvas;
+
+    if (portraitSource) {
+      const dynaW = hasSticker ? pose.drawW : 360;
+      const dynaH = hasSticker ? pose.drawH : 463;
+      const dynaX = cw - dynaW + (hasSticker ? pose.offsetX : 26);
+      const dynaY = hasSticker ? pose.offsetY : 26;
+
+      // Subtle glowing hero rim aura behind Ultraman so he pops naturally in the real-world room photo
+      const aura = ctx.createRadialGradient(
+        dynaX + dynaW * 0.48,
+        dynaY + dynaH * 0.42,
+        24,
+        dynaX + dynaW * 0.48,
+        dynaY + dynaH * 0.42,
+        220
+      );
+      aura.addColorStop(0, pose.glow);
+      aura.addColorStop(0.55, 'rgba(56, 232, 255, 0.14)');
+      aura.addColorStop(1, 'rgba(56, 232, 255, 0)');
+      ctx.fillStyle = aura;
+      ctx.fillRect(dynaX - 60, 0, dynaW + 80, ch);
+
+      ctx.save();
+      ctx.shadowColor = 'rgba(10, 28, 64, 0.6)';
+      ctx.shadowBlur = 18;
+      ctx.shadowOffsetX = -4;
+      ctx.shadowOffsetY = 6;
+      ctx.drawImage(portraitSource, dynaX, dynaY, dynaW, dynaH);
+      ctx.restore();
+    }
 
     ctx.strokeStyle = '#ffd84d';
     ctx.lineWidth = 14;
@@ -1063,6 +1303,7 @@ export class UltramanGame {
     this.ui.photoPreviewImg.classList.remove('hidden');
     this.ui.photoFilenameTag.classList.remove('hidden');
     this.ui.btnSnapPhoto.classList.add('hidden');
+    this.ui.btnSwitchPose.classList.add('hidden');
     this.ui.photoDownloadLink.classList.remove('hidden');
     this.ui.btnRetakePhoto.classList.remove('hidden');
     this.ui.photoStudioStatus.textContent = '✨ 拍照成功！可点击下方保存，或重新预览再拍一张';
@@ -1070,6 +1311,11 @@ export class UltramanGame {
   }
 
   _updateUltraman(dt, poseState) {
+    if (this.mode !== 'playing') {
+      this.sound.stopBeam();
+      return;
+    }
+
     const u = this.ultraman;
     u.motionPose = this.motionEnabled && poseState?.detected ? poseState.avatarPose : null;
 
@@ -1084,10 +1330,12 @@ export class UltramanGame {
 
     const beamRequested = this.beamHeld || (this.motionEnabled && poseState?.beamActive);
     const canActCrossArm = beamRequested && u.onGround && u.hurtTimer <= 0;
-    const beamUnlocked = this.waveType === 'beam_clash' || this.stars >= this.maxStars;
+    const isClashWave = this.waveType === 'beam_clash';
+    // Anytime beam: start firing whenever energy >= 12%, and keep firing smoothly until energy reaches 0%!
+    const hasBeamEnergy = isClashWave || (u.isFiringBeam ? u.energy > 0.5 : u.energy >= 12);
 
     if (canActCrossArm) {
-      if (beamUnlocked) {
+      if (hasBeamEnergy) {
         if (!u.isFiringBeam) {
           u.isFiringBeam = true;
           u.isShielding = false;
@@ -1105,6 +1353,28 @@ export class UltramanGame {
       if (u.isFiringBeam) {
         u.isFiringBeam = false;
         this.sound.stopBeam();
+      }
+    }
+
+    // Generous energy management: long ~9.5s continuous beam on full bar + steady auto-recharge when not beaming!
+    if (u.isFiringBeam) {
+      const drainPerSec = isClashWave ? 3.5 : 10.5;
+      u.energy = Math.max(0, u.energy - drainPerSec * dt);
+      if (!isClashWave) {
+        this.starPoints = Math.min(this.starPoints, u.energy * 5);
+        this.stars = Math.floor(this.starPoints / 100);
+      }
+      if (u.energy <= 0.1 && !isClashWave) {
+        u.isFiringBeam = false;
+        this.sound.stopBeam();
+      }
+    } else if (!isClashWave) {
+      // Passive recharge up to 90% so kids always have energy ready; hits/boulders push to 100% 5-star clash!
+      const passiveCap = 90;
+      if (u.energy < passiveCap) {
+        u.energy = Math.min(passiveCap, u.energy + 7.5 * dt);
+        this.starPoints = Math.max(this.starPoints, u.energy * 5);
+        this.stars = Math.min(4, Math.floor(this.starPoints / 100));
       }
     }
 
@@ -1138,6 +1408,7 @@ export class UltramanGame {
         }
 
         this.vfx.spawnSparks(fistOrigin, isBig ? 0x38f2ff : 0xffe266, 12, 14);
+        const handSide = u.attackCombo === 2 ? 'left' : 'right';
         this.vfx.spawnPunchWave(
           fistOrigin,
           targetPos,
@@ -1170,7 +1441,8 @@ export class UltramanGame {
             this._spawnFloatingText(boulderPos, '💥 完美击碎巨石! +1星', 'crit');
             this._registerHit();
             this._addStarPoints(100, boulderPos);
-          }
+          },
+          handSide
         );
       }
     }
@@ -1215,6 +1487,31 @@ export class UltramanGame {
           this.vfx.spawnSparks(targetEndpoint, 0x4df4ff, 7, 19);
           this.vfx.spawnSparks(targetEndpoint, 0xff9f38, 6, 17);
           this._registerHit();
+        }
+
+        // Deal continuous arcade laser damage when freely firing Solgent Beam outside 5-star clash!
+        if (!this.clashActive && this.kaiju.state !== 'dead') {
+          this.beamDmgAccum += dt;
+          if (this.beamDmgAccum >= 0.2) {
+            this.beamDmgAccum = 0;
+            const tickDmg = 36;
+            const wasRegen = this.kaiju.state === 'regen';
+            const killed = this.kaiju.takeDamage(tickDmg, false);
+            this._spawnFloatingText(
+              kaijuCenter.clone().add(new THREE.Vector3(0, 0.8, 0)),
+              `⚡ -${tickDmg}`,
+              'beam'
+            );
+            if (!wasRegen && this.kaiju.state === 'regen') {
+              this._showAlert('✨ 怪兽能量再生 · 正在恢复体力！', 2.4);
+              this.voice.play('kaiju_regen', true);
+            }
+            if (killed) {
+              this.stats.beamFinishers += 1;
+              this._endBattle(true);
+              return;
+            }
+          }
         }
       }
     } else {
@@ -1344,7 +1641,8 @@ export class UltramanGame {
     this.ui.ultraHpGhost.style.width = `${uHpPct}%`;
     this.ui.ultraHpText.textContent = `${Math.ceil(u.hp)} / ${u.maxHp}`;
 
-    this.ui.ultraEnergyText.textContent = `${this.stars} / ${this.maxStars} 颗星`;
+    const energyPct = Math.round(u.energy);
+    this.ui.ultraEnergyText.textContent = `${energyPct}% (${this.stars}/${this.maxStars}★)`;
     this.ui.starGauge.classList.toggle('full', this.stars >= this.maxStars);
     this.ui.starSlots.forEach((slot, idx) => {
       slot.classList.toggle('lit', idx < this.stars);
@@ -1353,13 +1651,17 @@ export class UltramanGame {
     this.ui.colorTimer.classList.toggle('critical', u.hp / u.maxHp < 0.35);
 
     this.ui.pillBeamReady.textContent = u.isFiringBeam
-      ? '⚡ 索尔捷特光线对波压制中！'
+      ? this.clashActive
+        ? '⚡ 满星索尔捷特终极对波压制中！'
+        : `⚡ 索尔捷特光线发射中！（能量 ${energyPct}%）`
       : u.isShielding
-        ? '🛡️ 奥特屏障展开中'
+        ? '🛡️ 能量充能中 · 奥特屏障展开'
         : this.stars >= this.maxStars
-          ? '★★★★★ 满星！摆十字停稳发必杀光线！'
-          : `还差 ${this.maxStars - this.stars} 颗星即可释放必杀光线`;
-    this.ui.pillBeamReady.classList.toggle('low', this.stars < this.maxStars);
+          ? '★★★★★ 满星！摆 L / 十字触发终极必杀对波！'
+          : u.energy >= 12
+            ? '⚡ 随时摆 L / 十字手势即可发射光线！（满5星终极对波）'
+            : '🔋 能量恢复中 · 挥手弯刀光波快速回能';
+    this.ui.pillBeamReady.classList.toggle('low', u.energy < 12);
     this.ui.btnBeam.classList.toggle('firing', u.isFiringBeam);
 
     if (this.stats.comboCount >= 2) {
@@ -1382,7 +1684,7 @@ export class UltramanGame {
     if (this.motionEnabled && poseState) {
       this.ui.visorDot.classList.toggle('detected', poseState.detected);
       if (this.mode === 'playing' && poseState.beamActive && !u.isFiringBeam && u.isShielding) {
-        this.ui.visorGestureLabel.textContent = '🛡️ 十字姿势 → 奥特屏障（满5星发必杀光线）';
+        this.ui.visorGestureLabel.textContent = '🛡️ 能量充能中 → 奥特屏障（稍等即发光线）';
       } else {
         this.ui.visorGestureLabel.textContent = poseState.gestureLabel;
       }
@@ -1441,21 +1743,27 @@ export class UltramanGame {
       } else {
         this.matchTime += dt;
         this._updateWaveDirector(dt);
-        this._updateUltraman(dt, poseState);
-        this._updateKaiju(dt);
-        this.vfx.update(dt, this.ultraman, {
-          onPlayerHitByHazard: (dmg) => this._handlePlayerHit(dmg),
-          onShockwaveDodged: () => {
-            const pos = this.ultraman.position.clone().add(new THREE.Vector3(0, 5.5, 0));
-            this._spawnFloatingText(pos, '🦘 完美跳躲! +1 颗星!', 'shield');
-            this._addStarPoints(100, pos);
-          },
-          onFireballSmashed: (fbPos) => {
-            this.sound.playExplosion(false);
-            this._spawnFloatingText(fbPos, '💥 击碎火球!', 'melee');
-            this._addStarPoints(55, fbPos);
-          },
-        });
+        if (this.mode === 'playing') {
+          this._updateUltraman(dt, poseState);
+        }
+        if (this.mode === 'playing') {
+          this._updateKaiju(dt);
+        }
+        if (this.mode === 'playing') {
+          this.vfx.update(dt, this.ultraman, {
+            onPlayerHitByHazard: (dmg) => this._handlePlayerHit(dmg),
+            onShockwaveDodged: () => {
+              const pos = this.ultraman.position.clone().add(new THREE.Vector3(0, 5.5, 0));
+              this._spawnFloatingText(pos, '🦘 完美跳躲! +1 颗星!', 'shield');
+              this._addStarPoints(100, pos);
+            },
+            onFireballSmashed: (fbPos) => {
+              this.sound.playExplosion(false);
+              this._spawnFloatingText(fbPos, '💥 击碎火球!', 'melee');
+              this._addStarPoints(55, fbPos);
+            },
+          });
+        }
       }
 
       if (this.stats.comboDecayTimer > 0) {
