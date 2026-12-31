@@ -219,7 +219,7 @@ function createFluffyCloud(scale = 1) {
   return cloud;
 }
 
-function createParkTree(scale = 1, hueShift = 0) {
+function createParkTree(scale = 1, hueShift = 0, castShadow = true) {
   const tree = new THREE.Group();
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x7a543d, roughness: 0.92 });
   const leafColor = new THREE.Color().setHSL(0.33 + hueShift, 0.44, 0.36);
@@ -227,12 +227,12 @@ function createParkTree(scale = 1, hueShift = 0) {
 
   const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.52, 2.8, 8), trunkMat);
   trunk.position.y = 1.4;
-  trunk.castShadow = true;
+  trunk.castShadow = castShadow;
   tree.add(trunk);
 
   const canopy1 = new THREE.Mesh(new THREE.SphereGeometry(1.9, 10, 10), leafMat);
   canopy1.position.set(0, 3.6, 0);
-  canopy1.castShadow = true;
+  canopy1.castShadow = castShadow;
   tree.add(canopy1);
 
   const canopy2 = new THREE.Mesh(new THREE.SphereGeometry(1.4, 10, 10), leafMat);
@@ -386,7 +386,8 @@ function createGentleSkyEnvironment(renderer) {
   return rt.texture;
 }
 
-export function buildArena(scene, renderer = null) {
+export function buildArena(scene, renderer = null, options = {}) {
+  const isMobileOrTablet = Boolean(options.isMobileOrTablet);
   scene.fog = new THREE.FogExp2('#a9d1ee', 0.0026);
 
   if (renderer) {
@@ -404,10 +405,12 @@ export function buildArena(scene, renderer = null) {
   const sun = new THREE.DirectionalLight('#fff0d8', 1.42);
   sun.position.set(-42, 64, -48);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  const shadowSize = isMobileOrTablet ? 1024 : 2048;
+  sun.shadow.mapSize.set(shadowSize, shadowSize);
   sun.shadow.camera.near = 10;
-  sun.shadow.camera.far = 190;
-  const d = 56;
+  sun.shadow.camera.far = isMobileOrTablet ? 140 : 190;
+  // Tighter frustum on iPad/mobile keeps fighter shadows crisp at 1024x1024 (-75% shadow texels!)
+  const d = isMobileOrTablet ? 24 : 56;
   sun.shadow.camera.left = -d;
   sun.shadow.camera.right = d;
   sun.shadow.camera.top = d;
@@ -487,8 +490,8 @@ export function buildArena(scene, renderer = null) {
     );
     mesh.position.set(Math.cos(angle) * dist, h / 2, Math.sin(angle) * dist);
     mesh.rotation.y = (nextRand() - 0.5) * 0.3;
-    mesh.castShadow = !isOuter;
-    mesh.receiveShadow = true;
+    mesh.castShadow = !isMobileOrTablet && !isOuter;
+    mesh.receiveShadow = !isMobileOrTablet;
     scene.add(mesh);
     buildings.push(mesh);
   }
@@ -498,7 +501,7 @@ export function buildArena(scene, renderer = null) {
     const angle = (i / 24) * Math.PI * 2 + 0.08;
     if (Math.abs(Math.sin(angle * 2)) < 0.18) continue;
     const r = ARENA_RADIUS + 3.8 + (i % 2) * 2.8;
-    const tree = createParkTree(0.92 + (i % 3) * 0.22, ((i % 3) - 1) * 0.02);
+    const tree = createParkTree(0.92 + (i % 3) * 0.22, ((i % 3) - 1) * 0.02, !isMobileOrTablet);
     tree.position.set(Math.cos(angle) * r, 0, Math.sin(angle) * r);
     scene.add(tree);
   }

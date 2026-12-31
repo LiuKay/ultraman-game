@@ -52,18 +52,35 @@ for (let i = 0; i < 256; i++) {
   LINEAR_TO_SRGB_LUT[i] = Math.max(0, Math.min(255, Math.round(srgb * 255)));
 }
 
+// Detect iPad (including iPadOS 13+ desktop-class Safari on iPad Air M3) & phones for thermal/power tuning
+function isTouchMobileOrTablet() {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/iPad|iPhone|iPod|Android|Mobile/i.test(ua)) return true;
+  if (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1) return true;
+  return false;
+}
+
 export class UltramanGame {
   constructor(appVersion = 'dev') {
     this.appVersion = appVersion;
+    this.isTouchDevice = isTouchMobileOrTablet();
+    // Cap iPad/mobile Retina battle pixelRatio to 1.35 (-55% GPU fragment fill rate, looks razor-sharp!)
+    this.battlePixelRatio = this.isTouchDevice
+      ? Math.min(window.devicePixelRatio || 1, 1.35)
+      : Math.min(window.devicePixelRatio || 1, 2);
     this.container = document.getElementById('canvas-container');
     this.sound = new SoundEngine();
     this.voice = new VoiceManager();
 
     this.mode = 'menu';
     this._lastMenuFrame = -Infinity;
+    this._lastEndRenderFrame = -Infinity;
+    this._lastPhotoPreviewFrame = -Infinity;
     this.poseTracker = new UpperBodyPoseTracker(
       document.getElementById('webcam-video'),
-      document.getElementById('pose-canvas')
+      document.getElementById('pose-canvas'),
+      { isTouchDevice: this.isTouchDevice }
     );
     this.motionEnabled = false;
     this._cacheUI();
@@ -76,7 +93,7 @@ export class UltramanGame {
     this.renderer.setPixelRatio(1);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = false;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = this.isTouchDevice ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.88;
     this.container.appendChild(this.renderer.domElement);
@@ -86,7 +103,7 @@ export class UltramanGame {
     this.camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.5, 450);
 
     // World & Entities
-    this.arena = buildArena(this.scene, this.renderer);
+    this.arena = buildArena(this.scene, this.renderer, { isMobileOrTablet: this.isTouchDevice });
     this.vfx = new VFXManager(this.scene);
     this.ultraman = new Ultraman(this.scene);
     this.kaiju = new Kaiju(this.scene);
@@ -271,6 +288,10 @@ export class UltramanGame {
   _bindEvents(canvas) {
     const handleResize = () => {
       this._applyResponsiveCamera();
+      this.battlePixelRatio = this.isTouchDevice
+        ? Math.min(window.devicePixelRatio || 1, 1.35)
+        : Math.min(window.devicePixelRatio || 1, 2);
+      this.renderer.setPixelRatio(this.mode === 'menu' ? 1 : this.battlePixelRatio);
       this.renderer.setSize(window.innerWidth, window.innerHeight);
     };
     window.addEventListener('resize', handleResize);
@@ -650,6 +671,8 @@ export class UltramanGame {
     this.lastCheerCombo = 0;
     this._cancelPhotoCountdown();
     this.photoStudioMode = 'idle';
+    this.poseTracker.setPaused(false);
+    this.poseTracker.setIdleThrottle(false);
     this.poseTracker.setBarrageMode(false);
     this.poseTracker.setBeamMode(false);
     this.ui.floatingLayer.innerHTML = '';
@@ -670,7 +693,7 @@ export class UltramanGame {
   // Step 1 of Arcade Flow: Opening Transformation Ritual!
   startFlow() {
     if (this.mode === 'menu') {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      this.renderer.setPixelRatio(this.battlePixelRatio);
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.needsUpdate = true;
       // Recompile shaders cached during shadow-free menu rendering so battle shadows render cleanly
@@ -1094,6 +1117,7 @@ export class UltramanGame {
       }
       this.ui.handsfreeFill.style.width = '0%';
       this.endScreenReady = true;
+      this.poseTracker.setIdleThrottle(true);
       this.ui.endOverlay.classList.remove('hidden');
     }, delay);
   }
@@ -1332,6 +1356,7 @@ export class UltramanGame {
     }
 
     this.photoStudioMode = 'preview';
+    this.poseTracker.setPaused(true);
     this.ui.photoPreviewWrap.classList.remove('hidden');
     this.ui.photoLiveCanvas.classList.remove('hidden');
     this.ui.photoPreviewImg.classList.add('hidden');
@@ -1357,6 +1382,8 @@ export class UltramanGame {
   _closePhotoStudio() {
     this._cancelPhotoCountdown();
     this.photoStudioMode = 'idle';
+    this.poseTracker.setPaused(false);
+    this.poseTracker.setIdleThrottle(this.mode === 'victory' || this.mode === 'defeat');
     this.ui.photoPreviewWrap.classList.add('hidden');
     if (this.motionEnabled) {
       this.ui.handsfreeRestart.classList.remove('hidden');
@@ -1880,9 +1907,31 @@ export class UltramanGame {
 
   _loop = (now) => {
     requestAnimationFrame(this._loop);
+    if (document.hidden) {
+      this.clock.getDelta();
+      return;
+    }
     if (this.mode === 'menu') {
       if (now - this._lastMenuFrame < 49) return;
       this._lastMenuFrame = now;
+    }
+
+    // Power-saving mode on End Screen & Photo Studio (cuts GPU heat ~80% while taking photos or resting!)
+    const isEndMode = this.mode === 'victory' || this.mode === 'defeat';
+    if (isEndMode && this.endScreenReady) {
+      if (this.photoStudioMode === 'preview') {
+        if (now - this._lastPhotoPreviewFrame >= 32) {
+          this._lastPhotoPreviewFrame = now;
+          this._renderPhotoFrame();
+        }
+        // Keep background 3D dimmed scene at ~10 FPS behind the photo modal
+        if (now - this._lastEndRenderFrame < 100) return;
+        this._lastEndRenderFrame = now;
+      } else {
+        // Resting / viewing captured photo: 15 FPS background scene + throttled 8 FPS hands-free restart check
+        if (now - this._lastEndRenderFrame < 66) return;
+        this._lastEndRenderFrame = now;
+      }
     }
 
     const dt = Math.min(this.clock.getDelta(), 0.05);
@@ -1974,7 +2023,6 @@ export class UltramanGame {
       this._syncHUD(poseState);
 
       if (this.photoStudioMode === 'preview') {
-        this._renderPhotoFrame();
         this.ui.handsfreeFill.style.width = '0%';
       } else if (this.photoStudioMode === 'idle' && this.endScreenReady && this.motionEnabled && poseState?.detected) {
         const pct = Math.round(poseState.handsRaisedProgress * 100);

@@ -111,10 +111,11 @@ export function diagnoseCameraEnvironment() {
 }
 
 export class UpperBodyPoseTracker {
-  constructor(videoEl, canvasEl) {
+  constructor(videoEl, canvasEl, options = {}) {
     this.video = videoEl;
     this.canvas = canvasEl;
     this.ctx = canvasEl.getContext('2d');
+    this.isTouchDevice = Boolean(options.isTouchDevice);
 
     // Offscreen 192x192 letterbox canvas for aspect-preserving, iOS-Safari-safe MoveNet input
     this._inputCanvas = document.createElement('canvas');
@@ -154,7 +155,10 @@ export class UpperBodyPoseTracker {
 
     this.lastVideoTime = -1;
     this.lastInferenceMs = 0;
-    this.minInferenceIntervalMs = 33; // ~30 FPS pose tracking, keeping 3D at 60 FPS
+    // 20 FPS on iPad/mobile saves ~33% TF.js GPU & readback heat with imperceptible latency; 30 FPS on desktop
+    this.baseInferenceIntervalMs = this.isTouchDevice ? 50 : 33;
+    this.minInferenceIntervalMs = this.baseInferenceIntervalMs;
+    this.paused = false;
     this._inferring = false;
 
     this.smoothLm = null;
@@ -214,6 +218,16 @@ export class UpperBodyPoseTracker {
     if (this.beamMode) {
       this.punchSuppressBeamTimer = 0;
     }
+  }
+
+  // Pause MoveNet GPU inference completely during Photo Studio or hidden tabs (camera stream stays live!)
+  setPaused(paused) {
+    this.paused = Boolean(paused);
+  }
+
+  // Drop MoveNet to ~8 FPS on end screen where only slow hands-free raise-to-restart is checked
+  setIdleThrottle(idle) {
+    this.minInferenceIntervalMs = idle ? 125 : this.baseInferenceIntervalMs;
   }
 
   _emitPreload(partial) {
@@ -369,7 +383,7 @@ export class UpperBodyPoseTracker {
         video: {
           width: { ideal: 640 },
           height: { ideal: 480 },
-          frameRate: { ideal: 30 },
+          frameRate: { ideal: this.isTouchDevice ? 24 : 30 },
           facingMode: 'user',
         },
         audio: false,
@@ -686,7 +700,7 @@ export class UpperBodyPoseTracker {
     if (this.punchSuppressBeamTimer > 0) this.punchSuppressBeamTimer -= dt;
     if (this.gestureBannerTimer > 0) this.gestureBannerTimer -= dt;
 
-    if (!this.active || !this.model || !this._tf || this.video.readyState < 2) {
+    if (!this.active || this.paused || !this.model || !this._tf || this.video.readyState < 2) {
       return this.state;
     }
 
