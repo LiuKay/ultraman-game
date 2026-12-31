@@ -20,6 +20,10 @@
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
+  <div id="update-toast" class="update-toast hidden" role="status" aria-live="polite">
+    <span id="update-toast-text">✨ 发现新版本，点击立即刷新</span>
+    <button id="btn-apply-update" class="update-toast-btn" type="button">立即更新</button>
+  </div>
   <div id="canvas-container"></div>
   <div id="floating-layer" class="floating-layer"></div>
   <div id="screen-flash" class="screen-flash"></div>
@@ -190,6 +194,10 @@
       </div>
       <div class="cam-status-msg" id="cam-status-msg">仅在浏览器本地识别上半身动作，画面不上传服务器</div>
       <div id="offline-status" role="status"></div>
+      <div class="app-version-row">
+        <span id="app-version-tag" class="app-version-tag"></span>
+        <button id="btn-refresh-app" class="version-refresh-btn" type="button" title="保留本机 AI 模型缓存，仅刷新游戏到最新版本">🔄 检查更新</button>
+      </div>
       <div class="preload-bar-wrap hidden" id="preload-bar-wrap">
         <div class="preload-bar-track">
           <div class="preload-bar-fill" id="preload-bar-fill"></div>

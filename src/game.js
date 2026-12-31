@@ -53,7 +53,8 @@ for (let i = 0; i < 256; i++) {
 }
 
 export class UltramanGame {
-  constructor() {
+  constructor(appVersion = 'dev') {
+    this.appVersion = appVersion;
     this.container = document.getElementById('canvas-container');
     this.sound = new SoundEngine();
     this.voice = new VoiceManager();
@@ -167,6 +168,11 @@ export class UltramanGame {
       inputGlbFile: document.getElementById('input-glb-file'),
       camStatusMsg: document.getElementById('cam-status-msg'),
       offlineStatus: document.getElementById('offline-status'),
+      appVersionTag: document.getElementById('app-version-tag'),
+      btnRefreshApp: document.getElementById('btn-refresh-app'),
+      updateToast: document.getElementById('update-toast'),
+      updateToastText: document.getElementById('update-toast-text'),
+      btnApplyUpdate: document.getElementById('btn-apply-update'),
       preloadBarWrap: document.getElementById('preload-bar-wrap'),
       preloadBarFill: document.getElementById('preload-bar-fill'),
       floatingLayer: document.getElementById('floating-layer'),
@@ -440,6 +446,12 @@ export class UltramanGame {
       this.voice.setMuted(muted);
       this.ui.btnMute.textContent = muted ? '🔇 静音' : '🔊 声音';
     });
+
+    if (this.ui.appVersionTag) {
+      this.ui.appVersionTag.textContent = `版本 v${this.appVersion}`;
+    }
+    this.ui.btnRefreshApp?.addEventListener('click', () => this.forceRefreshApp());
+    this.ui.btnApplyUpdate?.addEventListener('click', () => this.forceRefreshApp());
   }
 
   _initCameraPreload() {
@@ -480,10 +492,91 @@ export class UltramanGame {
       this.ui.offlineStatus.textContent = '体感和角色模型已缓存至本机';
       if (!navigator.serviceWorker) return;
       const registration = await navigator.serviceWorker.ready;
-      if (await caches.match(registration.scope, { cacheName: 'ultraman-dyna-app-v4' })) {
-        this.ui.offlineStatus.textContent = '已缓存至本机，下次可离线打开';
+      const appKeys = (await caches.keys()).filter((k) => k.startsWith('ultraman-dyna-app-'));
+      for (const cacheName of appKeys) {
+        if (await caches.match(registration.scope, { cacheName })) {
+          this.ui.offlineStatus.textContent = '已缓存至本机，下次可离线打开';
+          return;
+        }
       }
     } catch { /* Storage permissions must never block gameplay. */ }
+  }
+
+  notifyUpdateAvailable(targetId = 'latest') {
+    if (this._updateNotified) return;
+    this._updateNotified = true;
+
+    // Prevent reload loops if a reload for this update already happened recently.
+    const guardKey = 'ultraman-dyna-auto-reload';
+    let recentlyReloaded = false;
+    try {
+      const prev = JSON.parse(sessionStorage.getItem(guardKey) || 'null');
+      if (prev && (prev.id === targetId || Date.now() - prev.ts < 20000)) {
+        recentlyReloaded = true;
+      }
+    } catch { /* Storage may be restricted */ }
+
+    if (this.mode === 'menu' && !this.poseTracker.loading && !recentlyReloaded) {
+      try {
+        sessionStorage.setItem(guardKey, JSON.stringify({ id: targetId, ts: Date.now() }));
+      } catch { /* Non-fatal */ }
+      if (this.ui.camStatusMsg) {
+        this.ui.camStatusMsg.className = 'cam-status-msg ok';
+        this.ui.camStatusMsg.textContent = '✨ 检测到新版本，正在自动刷新...';
+      }
+      setTimeout(() => window.location.reload(), 350);
+      return;
+    }
+
+    if (this.ui.updateToast) {
+      this.ui.updateToast.classList.remove('hidden');
+    }
+  }
+
+  async forceRefreshApp() {
+    if (!navigator.onLine) {
+      if (this.ui.camStatusMsg) {
+        this.ui.camStatusMsg.className = 'cam-status-msg error';
+        this.ui.camStatusMsg.textContent = '当前处于离线状态，联网后再点「检查更新」';
+      }
+      return;
+    }
+
+    if (this.ui.btnRefreshApp) {
+      this.ui.btnRefreshApp.disabled = true;
+      this.ui.btnRefreshApp.textContent = '正在刷新...';
+    }
+    if (this.ui.updateToastText) {
+      this.ui.updateToastText.textContent = '✨ 正在更新到最新版本...';
+    }
+
+    try {
+      // Clear ONLY app shell caches; preserve ultraman-dyna-models-v3 (4.44 MB AI + GLB + audio)!
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(
+          keys
+            .filter((k) => k !== 'ultraman-dyna-models-v3' && /^ultraman-dyna-(assets|app)-/.test(k))
+            .map((k) => caches.delete(k))
+        );
+      }
+
+      if ('serviceWorker' in navigator && window.isSecureContext) {
+        const reg = await navigator.serviceWorker.getRegistration().catch(() => null);
+        if (reg) {
+          await reg.update().catch(() => {});
+          if (reg.waiting) {
+            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          }
+        }
+      }
+    } catch {
+      // Still proceed with fresh reload even if storage APIs throw.
+    }
+
+    const nextUrl = new URL(window.location.href);
+    nextUrl.searchParams.set('_r', String(Date.now()));
+    window.location.replace(nextUrl.href);
   }
 
   async _startWithMotion() {
