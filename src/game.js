@@ -196,6 +196,7 @@ export class UltramanGame {
       btnPunch: document.getElementById('btn-punch'),
       btnMute: document.getElementById('btn-mute'),
       btnCalibrate: document.getElementById('btn-calibrate'),
+      btnRotateCam: document.getElementById('btn-rotate-cam'),
       btnToggleCam: document.getElementById('btn-toggle-cam'),
       btnEnableCamHud: document.getElementById('btn-enable-cam-hud'),
       motionVisor: document.getElementById('motion-visor'),
@@ -268,7 +269,14 @@ export class UltramanGame {
       this.renderer.setSize(window.innerWidth, window.innerHeight);
     };
     window.addEventListener('resize', handleResize);
-    window.addEventListener('orientationchange', () => setTimeout(handleResize, 120));
+    const handleOrientation = () => {
+      setTimeout(() => {
+        handleResize();
+        this.poseTracker.handleOrientationChange();
+      }, 320);
+    };
+    window.addEventListener('orientationchange', handleOrientation);
+    screen.orientation?.addEventListener?.('change', handleOrientation);
 
     window.addEventListener('keydown', (e) => {
       const code = e.code;
@@ -394,6 +402,11 @@ export class UltramanGame {
       if (this.poseTracker.calibrate()) {
         this._showAlert('姿态校准完成！', 1.2);
       }
+    });
+
+    this.ui.btnRotateCam?.addEventListener('click', () => {
+      const deg = this.poseTracker.cycleManualRotation();
+      this._showAlert(deg === 0 ? '摄像头画面已还原' : `摄像头画面已旋转 ${deg}°`, 1.4);
     });
 
     this.ui.btnToggleCam.addEventListener('click', () => {
@@ -1276,17 +1289,16 @@ export class UltramanGame {
   }
 
   _renderPhotoFrame() {
-    const video = document.getElementById('webcam-video');
+    const frame = this.poseTracker.getUprightVideoFrame();
     const c = this.ui.photoLiveCanvas;
-    if (!video || !c || video.readyState < 2) return false;
+    if (!frame || !c) return false;
 
     const ctx = c.getContext('2d');
     const cw = c.width;
     const ch = c.height;
 
-    // Aspect-preserving mirrored cover crop so iPad/phone portrait cameras never stretch!
-    const vw = video.videoWidth || cw;
-    const vh = video.videoHeight || ch;
+    // Aspect-preserving mirrored cover crop using the orientation-corrected camera frame!
+    const { source, width: vw, height: vh } = frame;
     const videoAspect = vw / Math.max(1, vh);
     const canvasAspect = cw / ch;
     let sx = 0;
@@ -1304,7 +1316,7 @@ export class UltramanGame {
     ctx.save();
     ctx.translate(cw, 0);
     ctx.scale(-1, 1);
-    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, cw, ch);
+    ctx.drawImage(source, sx, sy, sw, sh, 0, 0, cw, ch);
     ctx.restore();
 
     // Composite high-detail tokusatsu Ultraman Dyna portrait on the right side (falls back to 3D cutout while loading)

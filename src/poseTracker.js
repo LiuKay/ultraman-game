@@ -122,6 +122,23 @@ export class UpperBodyPoseTracker {
     this._inputCanvas.height = INPUT_SIZE;
     this._inputCtx = this._inputCanvas.getContext('2d', { willReadFrequently: false });
 
+    // Offscreen rotation canvas (only allocated/used when cameraRotation !== 0, e.g. iPadOS landscape 180° bug)
+    this._rotCanvas = document.createElement('canvas');
+    this._rotCtx = this._rotCanvas.getContext('2d', { willReadFrequently: false });
+    this._probeCanvas = document.createElement('canvas');
+    this._probeCanvas.width = INPUT_SIZE;
+    this._probeCanvas.height = INPUT_SIZE;
+    this._probeCtx = this._probeCanvas.getContext('2d', { willReadFrequently: false });
+
+    this.cameraRotation = 0; // 0 | 90 | 180 | 270 degrees clockwise to make raw video upright
+    this._manualRotation = false;
+    this._rotationByScreenAngle = new Map();
+    this._autoProbeMisses = 0;
+    this._upsideDownFrames = 0;
+    this._lastProbeMs = 0;
+    this._probeCandidateIdx = 0;
+    this._probeConfirm = { angle: null, count: 0 };
+
     this._tf = null;
     this._loadGraphModel = null;
     this.model = null;
@@ -434,6 +451,7 @@ export class UpperBodyPoseTracker {
       this._inferring = false;
       this.lastVideoTime = -1;
       this.lastInferenceMs = performance.now();
+      this._resetOrientationTracking(false);
       if (onStatus) onStatus('体感捕捉已就绪');
       return true;
     } catch (err) {
@@ -466,6 +484,172 @@ export class UpperBodyPoseTracker {
     this.state.avatarPose = null;
     this._pendingPunch = null;
     this._pendingJump = false;
+  }
+
+  _getScreenOrientationKey() {
+    if (typeof window === 'undefined') return '0';
+    const angle =
+      typeof screen !== 'undefined' && screen.orientation && typeof screen.orientation.angle === 'number'
+        ? screen.orientation.angle
+        : typeof window.orientation === 'number'
+          ? window.orientation
+          : 0;
+    const isLandscape = window.innerWidth >= window.innerHeight ? 'L' : 'P';
+    return `${isLandscape}:${angle}`;
+  }
+
+  _resetOrientationTracking(resetRotation = false) {
+    this._roi = null;
+    this.smoothLm = null;
+    this.wristHistory = [];
+    this.calibrated = false;
+    this._lostFrames = 0;
+    this._autoProbeMisses = 0;
+    this._upsideDownFrames = 0;
+    this._probeCandidateIdx = 0;
+    this._probeConfirm = { angle: null, count: 0 };
+    if (resetRotation) {
+      const saved = this._rotationByScreenAngle.get(this._getScreenOrientationKey());
+      if (typeof saved === 'number') {
+        this.cameraRotation = saved;
+        this._manualRotation = true;
+      } else {
+        this.cameraRotation = 0;
+        this._manualRotation = false;
+      }
+    }
+  }
+
+  handleOrientationChange() {
+    this._resetOrientationTracking(true);
+  }
+
+  // Cycle 0 -> 180 -> 90 -> 270 -> 0 so an upside-down iPad landscape feed fixes in 1 single tap!
+  cycleManualRotation() {
+    const order = [0, 180, 90, 270];
+    const idx = order.indexOf(this.cameraRotation);
+    const next = order[(idx + 1) % order.length];
+    this.cameraRotation = next;
+    this._manualRotation = true;
+    this._rotationByScreenAngle.set(this._getScreenOrientationKey(), next);
+    this._resetOrientationTracking(false);
+    this._setBanner(next === 0 ? '🔄 画面方向已还原' : `🔄 画面已旋转 ${next}°`, 'idle', 1.4);
+    if (this.active && this.video.readyState >= 2) {
+      this._drawVisorOverlay();
+    }
+    return next;
+  }
+
+  // Draw the raw video frame rotated clockwise by `angle` (0 | 90 | 180 | 270) onto a target canvas context.
+  _drawRotatedToCanvas(ctx, angle, outW, outH) {
+    const vw = this.video.videoWidth || 640;
+    const vh = this.video.videoHeight || 480;
+    ctx.save();
+    ctx.translate(outW * 0.5, outH * 0.5);
+    if (angle) ctx.rotate((angle * Math.PI) / 180);
+    const drawW = angle === 90 || angle === 270 ? outH : outW;
+    const drawH = angle === 90 || angle === 270 ? outW : outH;
+    ctx.drawImage(this.video, 0, 0, vw, vh, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+    ctx.restore();
+  }
+
+  // Return an upright frame source ({ source, width, height }) shared by MoveNet AI, Visor preview, and Photo Booth!
+  getUprightVideoFrame() {
+    if (!this.video || this.video.readyState < 2) return null;
+    const vw = this.video.videoWidth || 640;
+    const vh = this.video.videoHeight || 480;
+    if (this.cameraRotation === 0) {
+      return { source: this.video, width: vw, height: vh };
+    }
+    const swap = this.cameraRotation === 90 || this.cameraRotation === 270;
+    const rotW = swap ? vh : vw;
+    const rotH = swap ? vw : vh;
+    if (this._rotCanvas.width !== rotW || this._rotCanvas.height !== rotH) {
+      this._rotCanvas.width = rotW;
+      this._rotCanvas.height = rotH;
+    }
+    this._rotCtx.clearRect(0, 0, rotW, rotH);
+    this._drawRotatedToCanvas(this._rotCtx, this.cameraRotation, rotW, rotH);
+    return { source: this._rotCanvas, width: rotW, height: rotH };
+  }
+
+  async _probeAlternateRotation(nowMs) {
+    if (this._manualRotation || !this.model || !this._tf) return false;
+    if (nowMs - this._lastProbeMs < 420) return false;
+    this._lastProbeMs = nowMs;
+
+    // Prioritize 180° first (the #1 iPadOS landscape upside-down WebKit bug), then 90° / 270° / 0°.
+    const candidates = [180, 90, 270, 0].filter((a) => a !== this.cameraRotation);
+    const angle = candidates[this._probeCandidateIdx % candidates.length];
+    this._probeCandidateIdx += 1;
+
+    const vw = this.video.videoWidth || 640;
+    const vh = this.video.videoHeight || 480;
+    const swap = angle === 90 || angle === 270;
+    const rotW = swap ? vh : vw;
+    const rotH = swap ? vw : vh;
+    const scale = INPUT_SIZE / Math.max(rotW, rotH);
+    const fitW = Math.max(1, Math.round(rotW * scale));
+    const fitH = Math.max(1, Math.round(rotH * scale));
+    const offX = (INPUT_SIZE - fitW) * 0.5;
+    const offY = (INPUT_SIZE - fitH) * 0.5;
+
+    const pctx = this._probeCtx;
+    pctx.fillStyle = '#000';
+    pctx.fillRect(0, 0, INPUT_SIZE, INPUT_SIZE);
+    pctx.save();
+    pctx.translate(offX + fitW * 0.5, offY + fitH * 0.5);
+    if (angle) pctx.rotate((angle * Math.PI) / 180);
+    const drawW = swap ? fitH : fitW;
+    const drawH = swap ? fitW : fitH;
+    pctx.drawImage(this.video, 0, 0, vw, vh, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+    pctx.restore();
+
+    const tf = this._tf;
+    const outTensor = tf.tidy(() => {
+      const img = tf.browser.fromPixels(this._probeCanvas);
+      const batched = tf.expandDims(tf.cast(img, 'int32'), 0);
+      return this.model.execute(batched);
+    });
+    const raw = await outTensor.data();
+    outTensor.dispose();
+
+    const noseY = raw[LM.NOSE * 3];
+    const noseScore = raw[LM.NOSE * 3 + 2];
+    const lsY = raw[LM.L_SHOULDER * 3];
+    const lsX = raw[LM.L_SHOULDER * 3 + 1];
+    const lsScore = raw[LM.L_SHOULDER * 3 + 2];
+    const rsY = raw[LM.R_SHOULDER * 3];
+    const rsX = raw[LM.R_SHOULDER * 3 + 1];
+    const rsScore = raw[LM.R_SHOULDER * 3 + 2];
+
+    const shoulderSpan = Math.hypot(lsX - rsX, lsY - rsY);
+    const midShoulderY = (lsY + rsY) * 0.5;
+    const clearlyUpright =
+      lsScore >= 0.3 &&
+      rsScore >= 0.3 &&
+      noseScore >= 0.25 &&
+      shoulderSpan >= 0.05 &&
+      noseY < midShoulderY - shoulderSpan * 0.05;
+
+    if (clearlyUpright) {
+      if (this._probeConfirm.angle === angle) {
+        this._probeConfirm.count += 1;
+      } else {
+        this._probeConfirm = { angle, count: 1 };
+        // Keep testing the same promising angle next tick to confirm quickly!
+        this._probeCandidateIdx = Math.max(0, this._probeCandidateIdx - 1);
+      }
+      if (this._probeConfirm.count >= 2) {
+        this.cameraRotation = angle;
+        this._resetOrientationTracking(false);
+        this._setBanner('🔄 已自动纠正倒立画面！', 'idle', 2.0);
+        return true;
+      }
+    } else if (this._probeConfirm.angle === angle) {
+      this._probeConfirm = { angle: null, count: 0 };
+    }
+    return false;
   }
 
   calibrate() {
@@ -524,8 +708,9 @@ export class UpperBodyPoseTracker {
     this._inferring = true;
 
     try {
-      const vw = this.video.videoWidth || 640;
-      const vh = this.video.videoHeight || 480;
+      const frame = this.getUprightVideoFrame();
+      if (!frame) return;
+      const { source, width: vw, height: vh } = frame;
       const fullSide = Math.max(vw, vh);
 
       // Use smoothed smart ROI crop around the child so MoveNet 192x192 gets ~2x sharper resolution!
@@ -552,7 +737,7 @@ export class UpperBodyPoseTracker {
       const ictx = this._inputCtx;
       ictx.fillStyle = '#000';
       ictx.fillRect(0, 0, INPUT_SIZE, INPUT_SIZE);
-      ictx.drawImage(this.video, srcX0, srcY0, srcW, srcH, dstX, dstY, dstW, dstH);
+      ictx.drawImage(source, srcX0, srcY0, srcW, srcH, dstX, dstY, dstW, dstH);
 
       const tf = this._tf;
       const outTensor = tf.tidy(() => {
@@ -579,7 +764,37 @@ export class UpperBodyPoseTracker {
 
       this._updateSmartRoi(keypoints, vw, vh);
       this._processLandmarks(keypoints, frameDt);
-      this._drawVisorOverlay();
+
+      // Auto-heal iPadOS upside-down/sideways camera feeds when undetected or nose is below shoulders
+      const ls = keypoints[LM.L_SHOULDER];
+      const rs = keypoints[LM.R_SHOULDER];
+      const nose = keypoints[LM.NOSE];
+      const shoulderSpan = Math.hypot(ls.x - rs.x, ls.y - rs.y);
+      const midShoulderY = (ls.y + rs.y) * 0.5;
+      const looksUpsideDown =
+        this.state.detected &&
+        nose.score >= 0.25 &&
+        ls.score >= 0.22 &&
+        rs.score >= 0.22 &&
+        nose.y > midShoulderY + Math.max(0.03, shoulderSpan * 0.14);
+
+      if (!this.state.detected) {
+        this._autoProbeMisses += 1;
+        this._upsideDownFrames = 0;
+      } else if (looksUpsideDown) {
+        this._upsideDownFrames += 1;
+      } else {
+        this._autoProbeMisses = 0;
+        this._upsideDownFrames = 0;
+        this._probeConfirm = { angle: null, count: 0 };
+      }
+
+      let autoRotated = false;
+      if (this._autoProbeMisses >= 10 || this._upsideDownFrames >= 4) {
+        autoRotated = await this._probeAlternateRotation(performance.now());
+      }
+
+      this._drawVisorOverlay(autoRotated ? null : frame);
     } catch (err) {
       console.error('[PoseTracker] inference error:', err);
       this.state.gestureLabel = '⚠️ 姿态识别帧异常，正在自动恢复...';
@@ -1045,9 +1260,13 @@ export class UpperBodyPoseTracker {
     };
   }
 
-  _drawVisorOverlay() {
-    if (this.video.videoWidth > 0 && this.video.videoHeight > 0) {
-      const isPortraitCam = this.video.videoHeight > this.video.videoWidth;
+  _drawVisorOverlay(cachedFrame = null) {
+    const frame = cachedFrame || this.getUprightVideoFrame();
+    if (!frame) return;
+    const { source, width: fw, height: fh } = frame;
+
+    if (fw > 0 && fh > 0) {
+      const isPortraitCam = fh > fw;
       const targetW = isPortraitCam ? 168 : 240;
       const targetH = isPortraitCam ? 224 : 180;
       if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
@@ -1064,7 +1283,7 @@ export class UpperBodyPoseTracker {
     ctx.save();
     ctx.translate(w, 0);
     ctx.scale(-1, 1);
-    ctx.drawImage(this.video, 0, 0, w, h);
+    ctx.drawImage(source, 0, 0, fw, fh, 0, 0, w, h);
     ctx.restore();
 
     ctx.fillStyle = 'rgba(8, 15, 28, 0.28)';

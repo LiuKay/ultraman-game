@@ -27,7 +27,7 @@
   <div id="canvas-container"></div>
   <div id="floating-layer" class="floating-layer"></div>
   <div id="screen-flash" class="screen-flash"></div>
-  <video id="webcam-video" autoplay playsinline webkit-playsinline="true" muted class="hidden"></video>
+  <video id="webcam-video" autoplay playsinline webkit-playsinline="true" muted></video>
 
   <!-- Opening Transformation Ritual Banner -->
   <div id="transform-banner" class="transform-banner hidden">
@@ -143,7 +143,8 @@
           <canvas id="pose-canvas" width="240" height="180"></canvas>
           <div class="visor-footer">
             <button id="btn-calibrate" class="mini-btn" type="button" title="重置姿态 (C)">🎯 校准</button>
-            <button id="btn-toggle-cam" class="mini-btn" type="button">关闭体感</button>
+            <button id="btn-rotate-cam" class="mini-btn" type="button" title="旋转摄像头画面 / 纠正画面倒立">🔄 旋转</button>
+            <button id="btn-toggle-cam" class="mini-btn" type="button" title="关闭体感摄像头">关闭</button>
           </div>
         </div>
 
