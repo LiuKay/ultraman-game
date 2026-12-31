@@ -264,6 +264,40 @@ export class SoundEngine {
     osc.stop(now + 0.21);
   }
 
+  playCountdownTick(sec = 3) {
+    if (!this._canPlay()) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    const freq = sec <= 1 ? 920 : sec === 2 ? 740 : 580;
+    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.exponentialRampToValueAtTime(freq * 1.08, now + 0.09);
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
+  playShutter() {
+    if (!this._canPlay()) return;
+    this._noiseBurst(0.06, 0.22, 2400);
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1180, now + 0.03);
+    osc.frequency.exponentialRampToValueAtTime(1760, now + 0.14);
+    gain.gain.setValueAtTime(0.14, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now + 0.03);
+    osc.stop(now + 0.19);
+  }
+
   playShieldBlock() {
     if (!this._canPlay()) return;
     const now = this.ctx.currentTime;

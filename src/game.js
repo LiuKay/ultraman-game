@@ -140,6 +140,8 @@ export class UltramanGame {
     this.endScreenReady = false;
     this.lastCheerCombo = 0;
     this.photoStudioMode = 'idle'; // idle | preview | captured
+    this.photoCountdownSec = 0;
+    this._photoCountdownTimer = null;
     this.photoSeqMemory = {};
     this.photoPoseIndex = 0;
     this._photoStickerImgs = {};
@@ -184,9 +186,12 @@ export class UltramanGame {
       photoStudioStatus: document.getElementById('photo-studio-status'),
       photoLiveCanvas: document.getElementById('photo-live-canvas'),
       photoPreviewImg: document.getElementById('photo-preview-img'),
+      photoCountdownOverlay: document.getElementById('photo-countdown-overlay'),
+      photoCountdownNum: document.getElementById('photo-countdown-num'),
       photoShutterFlash: document.getElementById('photo-shutter-flash'),
       photoFilenameTag: document.getElementById('photo-filename-tag'),
       btnSnapPhoto: document.getElementById('btn-snap-photo'),
+      btnCountdownPhoto: document.getElementById('btn-countdown-photo'),
       btnSwitchPose: document.getElementById('btn-switch-pose'),
       btnRetakePhoto: document.getElementById('btn-retake-photo'),
       btnClosePhoto: document.getElementById('btn-close-photo'),
@@ -391,10 +396,11 @@ export class UltramanGame {
       this._unlockAudioOnGesture();
       this.startFlow();
     });
-    this.ui.btnPhotoCard.addEventListener('click', () => this._openPhotoPreview());
+    this.ui.btnPhotoCard.addEventListener('click', () => this._openPhotoPreview({ autoCountdown: true }));
     this.ui.btnSnapPhoto.addEventListener('click', () => this._snapHeroPhoto());
+    this.ui.btnCountdownPhoto?.addEventListener('click', () => this._startPhotoCountdown(5));
     this.ui.btnSwitchPose.addEventListener('click', () => this._cyclePhotoPose());
-    this.ui.btnRetakePhoto.addEventListener('click', () => this._openPhotoPreview());
+    this.ui.btnRetakePhoto.addEventListener('click', () => this._openPhotoPreview({ autoCountdown: false }));
     this.ui.btnClosePhoto.addEventListener('click', () => this._closePhotoStudio());
 
     // Motion Visor Buttons
@@ -642,6 +648,7 @@ export class UltramanGame {
     this.clashActive = false;
     this.clashProgress = 0.35;
     this.lastCheerCombo = 0;
+    this._cancelPhotoCountdown();
     this.photoStudioMode = 'idle';
     this.poseTracker.setBarrageMode(false);
     this.poseTracker.setBeamMode(false);
@@ -1136,9 +1143,13 @@ export class UltramanGame {
       this._renderDynaPhotoCutout();
     }
     this.ui.btnSwitchPose.textContent = `🦸 ${pose.label}`;
-    this.ui.photoStudioStatus.textContent = `📷 实时合影中 · ${pose.tip}`;
     this.sound.playStarEarned();
     this._renderPhotoFrame();
+    if (this._photoCountdownTimer) {
+      this._startPhotoCountdown(5);
+    } else {
+      this.ui.photoStudioStatus.textContent = `📷 实时合影中 · ${pose.tip}（点「手动拍照」或「5秒倒计时拍」）`;
+    }
   }
 
   // Render a crisp transparent 3D portrait cutout of Ultraman Dyna using the existing WebGLRenderer (0 extra GPU contexts!)
@@ -1248,10 +1259,70 @@ export class UltramanGame {
     }
   }
 
-  _openPhotoPreview() {
+  _cancelPhotoCountdown() {
+    if (this._photoCountdownTimer) {
+      clearInterval(this._photoCountdownTimer);
+      this._photoCountdownTimer = null;
+    }
+    this.photoCountdownSec = 0;
+    if (this.ui.photoCountdownOverlay) {
+      this.ui.photoCountdownOverlay.classList.add('hidden');
+    }
+    if (this.ui.btnCountdownPhoto) {
+      this.ui.btnCountdownPhoto.textContent = '⏱ 5秒倒计时拍';
+    }
+    if (this.ui.btnSnapPhoto) {
+      this.ui.btnSnapPhoto.textContent = '📷 手动拍照';
+    }
+  }
+
+  _startPhotoCountdown(seconds = 5) {
+    if (this.photoStudioMode !== 'preview') return;
+    this._unlockAudioOnGesture();
+    this._cancelPhotoCountdown();
+
+    const pose = PHOTO_POSES[this.photoPoseIndex] || PHOTO_POSES[0];
+    this.photoCountdownSec = seconds;
+
+    const showTick = (sec) => {
+      if (this.ui.photoCountdownOverlay && this.ui.photoCountdownNum) {
+        this.ui.photoCountdownOverlay.classList.remove('hidden');
+        this.ui.photoCountdownNum.textContent = String(sec);
+        this.ui.photoCountdownNum.classList.remove('pop');
+        void this.ui.photoCountdownNum.offsetWidth;
+        this.ui.photoCountdownNum.classList.add('pop');
+      }
+      this.ui.photoStudioStatus.textContent = `⏱ ${sec} 秒后自动拍照 · ${pose.tip}`;
+      if (this.ui.btnCountdownPhoto) {
+        this.ui.btnCountdownPhoto.textContent = '⏱ 重新倒计时';
+      }
+      if (this.ui.btnSnapPhoto) {
+        this.ui.btnSnapPhoto.textContent = '📷 立刻手动拍';
+      }
+      this.sound.playCountdownTick(sec);
+    };
+
+    showTick(this.photoCountdownSec);
+    this._photoCountdownTimer = setInterval(() => {
+      if (this.photoStudioMode !== 'preview') {
+        this._cancelPhotoCountdown();
+        return;
+      }
+      this.photoCountdownSec -= 1;
+      if (this.photoCountdownSec <= 0) {
+        this._cancelPhotoCountdown();
+        this._snapHeroPhoto();
+        return;
+      }
+      showTick(this.photoCountdownSec);
+    }, 1000);
+  }
+
+  _openPhotoPreview({ autoCountdown = true } = {}) {
     const video = document.getElementById('webcam-video');
     if (!video || video.readyState < 2) return;
     this.sound.stopBeam();
+    this._cancelPhotoCountdown();
 
     this._ensurePhotoStickersLoaded();
     const pose = PHOTO_POSES[this.photoPoseIndex] || PHOTO_POSES[0];
@@ -1266,18 +1337,25 @@ export class UltramanGame {
     this.ui.photoPreviewImg.classList.add('hidden');
     this.ui.photoFilenameTag.classList.add('hidden');
     this.ui.btnSnapPhoto.classList.remove('hidden');
+    this.ui.btnCountdownPhoto?.classList.remove('hidden');
     this.ui.btnSwitchPose.classList.remove('hidden');
     this.ui.btnSwitchPose.textContent = `🦸 ${pose.label}`;
     this.ui.photoDownloadLink.classList.add('hidden');
     this.ui.btnRetakePhoto.classList.add('hidden');
     this.ui.btnPhotoCard.classList.add('hidden');
     this.ui.handsfreeRestart.classList.add('hidden');
-    this.ui.photoStudioStatus.textContent = `📷 实时合影中 · ${pose.tip}`;
     this.ui.handsfreeFill.style.width = '0%';
     this._renderPhotoFrame();
+
+    if (autoCountdown) {
+      this._startPhotoCountdown(5);
+    } else {
+      this.ui.photoStudioStatus.textContent = `📷 重新拍照中 · ${pose.tip}（点「手动拍照」或「5秒倒计时拍」）`;
+    }
   }
 
   _closePhotoStudio() {
+    this._cancelPhotoCountdown();
     this.photoStudioMode = 'idle';
     this.ui.photoPreviewWrap.classList.add('hidden');
     if (this.motionEnabled) {
@@ -1385,6 +1463,7 @@ export class UltramanGame {
   }
 
   _snapHeroPhoto() {
+    this._cancelPhotoCountdown();
     if (!this._renderPhotoFrame()) return;
 
     const filename = this._nextPhotoFilename();
@@ -1408,10 +1487,12 @@ export class UltramanGame {
     this.ui.photoPreviewImg.classList.remove('hidden');
     this.ui.photoFilenameTag.classList.remove('hidden');
     this.ui.btnSnapPhoto.classList.add('hidden');
+    this.ui.btnCountdownPhoto?.classList.add('hidden');
     this.ui.btnSwitchPose.classList.add('hidden');
     this.ui.photoDownloadLink.classList.remove('hidden');
     this.ui.btnRetakePhoto.classList.remove('hidden');
-    this.ui.photoStudioStatus.textContent = '✨ 拍照成功！可点击下方保存，或重新预览再拍一张';
+    this.ui.photoStudioStatus.textContent = '✨ 拍照成功！点下方保存照片，或点「重新拍照」再拍一张';
+    this.sound.playShutter();
     this.sound.playStarEarned();
   }
 
