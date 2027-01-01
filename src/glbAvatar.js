@@ -218,7 +218,24 @@ function detectSkeletonRig(bones) {
       return na - nb;
     });
 
-  return { rig, tailBones };
+  // Detect sibling twist / helper bones (e.g. 3dsMax Bip001 UpArmTwist / ForeTwist / ThighTwist / CalfTwist)
+  // that are parented as SIBLINGS of UpperArm/Forearm/Thigh/Calf instead of children!
+  // Without rotating them in lockstep, limb skin stretches & splits into an extra segment.
+  const findFollowers = (patterns) =>
+    bones.filter((b) => patterns.some((re) => re.test(b.name)));
+
+  const rigFollowers = {
+    leftArm: findFollowers([/bip001[_\s]?l[_\s]?uparmtwist(_\d+)?$/i]),
+    rightArm: findFollowers([/bip001[_\s]?r[_\s]?uparmtwist(_\d+)?$/i]),
+    leftForeArm: findFollowers([/bip001[_\s]?l[_\s]?foretwist(_\d+)?$/i]),
+    rightForeArm: findFollowers([/bip001[_\s]?r[_\s]?foretwist(_\d+)?$/i]),
+    leftUpLeg: findFollowers([/bip001[_\s]?l[_\s]?thightwist(_\d+)?$/i]),
+    rightUpLeg: findFollowers([/bip001[_\s]?r[_\s]?thightwist(_\d+)?$/i]),
+    leftLeg: findFollowers([/bip001[_\s]?l[_\s]?calftwist(_\d+)?$/i]),
+    rightLeg: findFollowers([/bip001[_\s]?r[_\s]?calftwist(_\d+)?$/i]),
+  };
+
+  return { rig, rigFollowers, tailBones };
 }
 
 /**
@@ -276,7 +293,7 @@ export async function loadCustomGLB(url, options = {}) {
     }
   });
 
-  const { rig, tailBones } = detectSkeletonRig(bones);
+  const { rig, rigFollowers, tailBones } = detectSkeletonRig(bones);
 
   // Auto-align character facing to +Z (leftArm at +X, rightArm at -X) so back-facing exports (e.g. Ginga) turn cleanly!
   wrapper.updateMatrixWorld(true);
@@ -318,6 +335,7 @@ export async function loadCustomGLB(url, options = {}) {
   // Precompute rest-pose world quaternions AND exact bone direction vectors in wrapper space!
   wrapper.updateMatrixWorld(true);
   const restWorldQuats = {};
+  const followerRestQuats = new Map();
   const restDirs = {};
   const tailRestQuats = [];
 
@@ -338,6 +356,14 @@ export async function loadCustomGLB(url, options = {}) {
       bone.getWorldQuaternion(wq);
       restWorldQuats[key] = wq;
     }
+  });
+
+  Object.values(rigFollowers).forEach((list) => {
+    list.forEach((bone) => {
+      const wq = new THREE.Quaternion();
+      bone.getWorldQuaternion(wq);
+      followerRestQuats.set(bone, wq);
+    });
   });
 
   tailBones.forEach((bone) => {
@@ -376,6 +402,8 @@ export async function loadCustomGLB(url, options = {}) {
     wrapper,
     root,
     rig,
+    rigFollowers,
+    followerRestQuats,
     tailBones,
     tailRestQuats,
     restWorldQuats,
@@ -416,6 +444,22 @@ export function rotateRigBone(glb, key, rx, ry, rz, alpha) {
   _qTargetLocal.copy(_qParentInv).multiply(_qDesiredWorld);
   bone.quaternion.slerp(_qTargetLocal, alpha);
   bone.updateMatrixWorld(true);
+
+  // Sync any sibling twist/helper bones (e.g. Bip001 UpArmTwist / ForeTwist / ThighTwist / CalfTwist) in lockstep!
+  const followers = glb.rigFollowers?.[key];
+  if (followers && followers.length > 0) {
+    for (const fBone of followers) {
+      const fRestW = glb.followerRestQuats?.get(fBone);
+      if (!fRestW || !fBone.parent) continue;
+      _qDesiredWorld.copy(wrapperW).multiply(_qDelta).multiply(fRestW);
+      fBone.parent.updateMatrixWorld(true);
+      fBone.parent.getWorldQuaternion(_qParentWorld);
+      _qParentInv.copy(_qParentWorld).invert();
+      _qTargetLocal.copy(_qParentInv).multiply(_qDesiredWorld);
+      fBone.quaternion.slerp(_qTargetLocal, alpha);
+      fBone.updateMatrixWorld(true);
+    }
+  }
 }
 
 /**
@@ -437,6 +481,22 @@ export function rotateDirectBone(glb, bone, restW, rx, ry, rz, alpha) {
   _qTargetLocal.copy(_qParentInv).multiply(_qDesiredWorld);
   bone.quaternion.slerp(_qTargetLocal, alpha);
   bone.updateMatrixWorld(true);
+
+  // Sync any sibling twist/helper bones (e.g. Bip001 UpArmTwist / ForeTwist / ThighTwist / CalfTwist) in lockstep!
+  const followers = glb.rigFollowers?.[key];
+  if (followers && followers.length > 0) {
+    for (const fBone of followers) {
+      const fRestW = glb.followerRestQuats?.get(fBone);
+      if (!fRestW || !fBone.parent) continue;
+      _qDesiredWorld.copy(wrapperW).multiply(_qDelta).multiply(fRestW);
+      fBone.parent.updateMatrixWorld(true);
+      fBone.parent.getWorldQuaternion(_qParentWorld);
+      _qParentInv.copy(_qParentWorld).invert();
+      _qTargetLocal.copy(_qParentInv).multiply(_qDesiredWorld);
+      fBone.quaternion.slerp(_qTargetLocal, alpha);
+      fBone.updateMatrixWorld(true);
+    }
+  }
 }
 
 /**
@@ -471,4 +531,20 @@ export function aimRigLimb(glb, key, dx, dy, dz, alpha, twistRad = 0) {
   _qTargetLocal.copy(_qParentInv).multiply(_qDesiredWorld);
   bone.quaternion.slerp(_qTargetLocal, alpha);
   bone.updateMatrixWorld(true);
+
+  // Sync any sibling twist/helper bones (e.g. Bip001 UpArmTwist / ForeTwist / ThighTwist / CalfTwist) in lockstep!
+  const followers = glb.rigFollowers?.[key];
+  if (followers && followers.length > 0) {
+    for (const fBone of followers) {
+      const fRestW = glb.followerRestQuats?.get(fBone);
+      if (!fRestW || !fBone.parent) continue;
+      _qDesiredWorld.copy(wrapperW).multiply(_qDelta).multiply(fRestW);
+      fBone.parent.updateMatrixWorld(true);
+      fBone.parent.getWorldQuaternion(_qParentWorld);
+      _qParentInv.copy(_qParentWorld).invert();
+      _qTargetLocal.copy(_qParentInv).multiply(_qDesiredWorld);
+      fBone.quaternion.slerp(_qTargetLocal, alpha);
+      fBone.updateMatrixWorld(true);
+    }
+  }
 }
