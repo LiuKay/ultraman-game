@@ -66,6 +66,7 @@ export class Ultraman {
     this.isFiringBeam = false;
     this.isShielding = false;
     this.isTransforming = false;
+    this.menuRisePose = false;
     this.transformProgress = 0;
     this.beamCharge = 0;
     this.beamOriginWorld = new THREE.Vector3();
@@ -904,6 +905,7 @@ export class Ultraman {
     this.isFiringBeam = false;
     this.isShielding = false;
     this.isTransforming = false;
+    this.menuRisePose = false;
     this.transformProgress = 0;
     this.transformGroup.visible = false;
     this.shieldGroup.visible = false;
@@ -1082,7 +1084,7 @@ export class Ultraman {
     }
 
     // Priority 0: Iconic Opening Dyna Transformation Pose (right arm raised high to sky!)
-    if (this.isTransforming) {
+    if (this.isTransforming || this.menuRisePose) {
       rotateRigBone(glb, 'spine1', -0.08, 0, 0, rate);
       rotateRigBone(glb, 'spine2', -0.06, 0, 0, rate);
       rotateRigBone(glb, 'head', -0.18, 0, 0, rate);

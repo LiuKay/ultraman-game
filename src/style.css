@@ -1037,62 +1037,270 @@ body {
   color: var(--specium-cyan);
 }
 
+/* Split-Screen Start Overlay: Left Live 3D Showcase + Right Selector */
+.overlay.start-overlay {
+  background: linear-gradient(
+    90deg,
+    rgba(6, 12, 26, 0.12) 0%,
+    rgba(6, 12, 26, 0.24) 44%,
+    rgba(7, 11, 22, 0.62) 100%
+  );
+  padding: max(12px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+}
+
+.start-split {
+  width: min(1320px, 100%);
+  height: min(860px, calc(100dvh - 24px));
+  display: grid;
+  grid-template-columns: minmax(340px, 1fr) minmax(520px, 640px);
+  gap: 18px;
+  align-items: stretch;
+}
+
+.preview-stage {
+  --preview-accent: #38e8ff;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  border-radius: 16px;
+  border: 1px solid rgba(56, 232, 255, 0.34);
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(56, 232, 255, 0.03) 0%,
+    rgba(6, 14, 30, 0.12) 60%,
+    rgba(5, 10, 22, 0.56) 100%
+  );
+  box-shadow: inset 0 0 38px rgba(56, 232, 255, 0.12), 0 18px 46px rgba(0, 0, 0, 0.3);
+  padding: 14px 16px;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  overflow: hidden;
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.preview-stage.is-dragging {
+  cursor: grabbing;
+}
+
+.preview-stage::before,
+.preview-stage::after {
+  content: '';
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  pointer-events: none;
+  border-color: var(--preview-accent);
+  opacity: 0.78;
+}
+
+.preview-stage::before {
+  top: 8px;
+  left: 8px;
+  border-top: 2px solid var(--preview-accent);
+  border-left: 2px solid var(--preview-accent);
+  border-top-left-radius: 6px;
+}
+
+.preview-stage::after {
+  bottom: 8px;
+  right: 8px;
+  border-bottom: 2px solid var(--preview-accent);
+  border-right: 2px solid var(--preview-accent);
+  border-bottom-right-radius: 6px;
+}
+
+.preview-top-bar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.preview-mode-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(8, 15, 32, 0.78);
+  border: 1px solid rgba(196, 224, 255, 0.26);
+}
+
+.preview-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(224, 238, 255, 0.78);
+  font-size: 12px;
+  font-weight: 800;
+  padding: 5px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.preview-tab:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.preview-tab.active {
+  background: rgba(56, 232, 255, 0.22);
+  border-color: var(--preview-accent);
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(56, 232, 255, 0.28);
+}
+
+.preview-spin-btn {
+  appearance: none;
+  border: 1px solid rgba(196, 224, 255, 0.28);
+  background: rgba(8, 15, 32, 0.78);
+  color: rgba(224, 238, 255, 0.8);
+  font-size: 12px;
+  font-weight: 800;
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+
+.preview-spin-btn:hover {
+  background: rgba(24, 42, 76, 0.9);
+  color: #ffffff;
+}
+
+.preview-spin-btn:active {
+  transform: scale(0.95);
+}
+
+.preview-spin-btn.active {
+  border-color: var(--preview-accent);
+  color: #ffffff;
+  background: rgba(22, 46, 82, 0.86);
+}
+
+.preview-loading-pill {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 3;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(8, 16, 34, 0.88);
+  border: 1px solid var(--preview-accent);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 800;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+.preview-nameplate {
+  position: relative;
+  z-index: 2;
+  padding: 10px 14px 9px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(8, 15, 32, 0.74), rgba(6, 12, 26, 0.92));
+  border: 1px solid rgba(190, 224, 255, 0.28);
+  border-top: 2px solid var(--preview-accent);
+  text-align: center;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42);
+  pointer-events: none;
+}
+
+.preview-eyebrow {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: var(--preview-accent);
+  margin-bottom: 2px;
+}
+
+.preview-name {
+  font-size: clamp(20px, 2.2vw, 26px);
+  font-weight: 900;
+  color: #ffffff;
+  line-height: 1.2;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.65);
+}
+
+.preview-spec {
+  margin-top: 3px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffe266;
+}
+
+.preview-drag-hint {
+  margin-top: 3px;
+  font-size: 10.5px;
+  color: rgba(210, 230, 252, 0.68);
+}
+
 .overlay-card.start-card {
-  width: min(820px, 100%);
-  padding: 16px 24px;
+  width: 100%;
+  max-height: 100%;
+  align-self: center;
+  padding: 14px 18px;
 }
 
 .start-card .eyebrow {
-  margin-bottom: 4px;
+  margin-bottom: 3px;
 }
 
 .start-card .main-title {
-  font-size: clamp(22px, 3vw, 30px);
-  margin-bottom: 5px;
+  font-size: clamp(20px, 2.5vw, 27px);
+  margin-bottom: 4px;
 }
 
 .start-card .subtitle {
-  margin-bottom: 10px;
-  font-size: 12.5px;
-  line-height: 1.45;
+  margin-bottom: 8px;
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .start-card .briefing-grid {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  margin-bottom: 10px;
-  gap: 7px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: 9px;
+  gap: 6px;
 }
 
 .start-card .brief-item {
-  padding: 6px 8px;
+  padding: 5px 8px;
 }
 
 .start-card .brief-key {
   font-size: 10.5px;
-  margin-bottom: 2px;
+  margin-bottom: 1px;
 }
 
 .start-card .brief-val {
-  font-size: 11.5px;
-  line-height: 1.35;
+  font-size: 11px;
+  line-height: 1.3;
 }
 
 .start-card .start-actions {
-  gap: 7px;
+  gap: 6px;
 }
 
 .start-card .primary-btn {
-  padding: 10px 30px;
+  padding: 10px 28px;
   font-size: 14.5px;
 }
 
 .start-card .secondary-btn {
-  padding: 7px 16px;
+  padding: 6px 14px;
   font-size: 12px;
 }
 
 .start-card .cam-status-msg {
-  margin-top: 7px;
+  margin-top: 6px;
 }
 
 .start-card .rest-guard-bar {
@@ -1106,24 +1314,24 @@ body {
 }
 
 .roster-picker {
-  margin-bottom: 10px;
-  padding: 10px 12px;
+  margin-bottom: 9px;
+  padding: 9px 10px;
   border-radius: 10px;
   background: rgba(56, 232, 255, 0.06);
   border: 1px solid rgba(56, 232, 255, 0.24);
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 8px;
   text-align: left;
 }
 
 .rematch-banner {
-  padding: 6px 12px;
+  padding: 5px 10px;
   border-radius: 6px;
   background: linear-gradient(90deg, rgba(56, 232, 255, 0.2), rgba(255, 226, 102, 0.16));
   border: 1px solid rgba(255, 226, 102, 0.45);
   color: #fff3b0;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 800;
   text-align: center;
 }
@@ -1131,7 +1339,7 @@ body {
 .roster-group {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
 .roster-head {
@@ -1143,24 +1351,24 @@ body {
 }
 
 .roster-label {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 800;
   color: #ffe266;
 }
 
 .roster-active-info {
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
   color: var(--specium-cyan);
 }
 
 .roster-grid {
   display: grid;
-  gap: 8px;
+  gap: 7px;
 }
 
 .roster-grid-heroes {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .roster-grid-kaiju {
@@ -1171,23 +1379,23 @@ body {
   position: relative;
   appearance: none;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 5px;
-  padding: 5px 5px 7px;
+  text-align: left;
+  gap: 8px;
+  padding: 5px 8px 5px 5px;
   border-radius: 10px;
   border: 2px solid rgba(196, 224, 255, 0.2);
   background: rgba(14, 22, 42, 0.78);
   color: rgba(232, 242, 255, 0.9);
   cursor: pointer;
-  text-align: center;
   transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
 }
 
 .roster-card:hover {
   border-color: rgba(56, 232, 255, 0.65);
   background: rgba(24, 38, 70, 0.9);
-  transform: translateY(-2px);
+  transform: translateY(-1px);
 }
 
 .roster-card:active {
@@ -1197,13 +1405,15 @@ body {
 .roster-card.active {
   border-color: var(--pill-accent, #38e8ff);
   background: rgba(26, 46, 82, 0.95);
-  box-shadow: 0 0 0 1px var(--pill-accent, #38e8ff), 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 16px rgba(56, 232, 255, 0.34);
-  transform: translateY(-2px);
+  box-shadow: 0 0 0 1px var(--pill-accent, #38e8ff), 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 14px rgba(56, 232, 255, 0.34);
+  transform: translateY(-1px);
 }
 
 .roster-card-img-wrap {
   position: relative;
-  width: 100%;
+  width: 60px;
+  height: 60px;
+  flex-shrink: 0;
   aspect-ratio: 1 / 1;
   border-radius: 7px;
   overflow: hidden;
@@ -1220,14 +1430,14 @@ body {
 
 .roster-card-check {
   position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 20px;
-  height: 20px;
+  top: 3px;
+  right: 3px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   background: var(--pill-accent, #38e8ff);
   color: #061326;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 900;
   display: flex;
   align-items: center;
@@ -1243,16 +1453,25 @@ body {
   transform: scale(1);
 }
 
+.roster-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 .roster-card-name {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 800;
   line-height: 1.2;
   color: #ffffff;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .roster-card-sub {
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
   color: rgba(210, 232, 255, 0.72);
   white-space: nowrap;
@@ -1262,50 +1481,66 @@ body {
   color: #ffe266;
 }
 
-/* Kaiju cards use a clean horizontal photo + info layout on tablet/desktop */
-.roster-card-kaiju {
-  flex-direction: row;
-  align-items: center;
-  text-align: left;
-  padding: 6px 10px 6px 6px;
-  gap: 10px;
-}
-
-.roster-card-kaiju .roster-card-img-wrap {
-  width: 68px;
-  height: 68px;
-  flex-shrink: 0;
-}
-
-.roster-card-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-.roster-card-kaiju .roster-card-name {
-  font-size: 13.5px;
-}
-
-.roster-card-kaiju .roster-card-sub {
-  font-size: 11px;
-}
-
-@media (max-width: 760px) {
-  .start-card .briefing-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+@media (max-width: 1060px) {
+  .start-split {
+    grid-template-columns: minmax(280px, 0.88fr) minmax(440px, 1.12fr);
+    gap: 12px;
   }
-  .roster-grid-heroes {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+  .roster-card-img-wrap {
+    width: 52px;
+    height: 52px;
   }
-  .roster-card-kaiju {
+  .roster-card-name {
+    font-size: 11.5px;
+  }
+}
+
+@media (max-width: 860px) {
+  .overlay.start-overlay {
+    background: linear-gradient(
+      180deg,
+      rgba(6, 12, 26, 0.12) 0%,
+      rgba(6, 12, 26, 0.34) 36%,
+      rgba(7, 11, 22, 0.84) 100%
+    );
+    padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+      max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  }
+  .start-split {
+    grid-template-columns: 1fr;
+    grid-template-rows: clamp(235px, 34dvh, 330px) minmax(0, 1fr);
+    height: calc(100dvh - 16px);
+    max-height: none;
+    gap: 10px;
+  }
+  .preview-stage {
+    padding: 8px 10px;
+    touch-action: pan-y;
+  }
+  .preview-nameplate {
+    padding: 6px 10px;
+  }
+  .preview-name {
+    font-size: 18px;
+  }
+  .preview-drag-hint {
+    display: none;
+  }
+  .overlay-card.start-card {
+    align-self: stretch;
+    max-height: 100%;
+    padding: 12px 12px;
+  }
+}
+
+@media (max-width: 560px) {
+  .roster-card {
     flex-direction: column;
     text-align: center;
-    padding: 5px 5px 7px;
-    gap: 5px;
+    padding: 5px 5px 6px;
+    gap: 4px;
   }
-  .roster-card-kaiju .roster-card-img-wrap {
+  .roster-card-img-wrap {
     width: 100%;
     height: auto;
   }

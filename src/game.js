@@ -81,6 +81,9 @@ export class UltramanGame {
     this.battlePixelRatio = this.isTouchDevice
       ? Math.min(window.devicePixelRatio || 1, 1.35)
       : Math.min(window.devicePixelRatio || 1, 2);
+    this.menuPixelRatio = this.isTouchDevice
+      ? Math.min(window.devicePixelRatio || 1, 1.25)
+      : Math.min(window.devicePixelRatio || 1, 1.75);
     this.container = document.getElementById('canvas-container');
     this.sound = new SoundEngine();
     this.voice = new VoiceManager();
@@ -106,7 +109,7 @@ export class UltramanGame {
 
     // Renderer
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(1);
+    this.renderer.setPixelRatio(this.menuPixelRatio);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = false;
     this.renderer.shadowMap.type = this.isTouchDevice ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
@@ -128,6 +131,16 @@ export class UltramanGame {
     this.vfx.setKaijuTheme(this.kaijuConfig);
     this.ultraman = new Ultraman(this.scene, this.heroConfig);
     this.kaiju = new Kaiju(this.scene, this.kaijuConfig);
+    this.menuPreviewTarget = 'hero'; // 'hero' | 'kaiju'
+    this.menuAutoSpin = true;
+    this.menuPreviewYaw = 0.16;
+    this.menuSwitchFlashTimer = 0.9;
+    this._menuDragActive = false;
+    this._menuDragLastX = 0;
+    this._menuStageRectKey = '';
+    this._menuCamDist = 16.5;
+    this._menuCamLookY = 4.15;
+    this._buildMenuShowcase();
 
     // Game State: menu -> transform -> kaiju_intro -> playing -> victory / defeat
     this.elapsedTime = 0;
@@ -198,6 +211,23 @@ export class UltramanGame {
     this._syncRosterTexts();
     this._syncRestGuardUI();
     this._syncBgmButtonUI();
+    this._enterMenuShowcase('hero', { resetEntities: false, flash: true });
+    const initialHeroId = this.heroConfig.id;
+    if (!this.ultraman.customGLB) {
+      this._setPreviewLoading(true, `✨ 正在召唤 ${this.heroConfig.shortName}...`);
+    }
+    this.ultraman.defaultModelReady?.then?.(() => {
+      if (this.mode === 'menu' && this.menuPreviewTarget === 'hero') {
+        this.menuSwitchFlashTimer = Math.max(this.menuSwitchFlashTimer, 0.95);
+      }
+      if (this.ui.rosterPicker && this.heroConfig.id === initialHeroId) {
+        this.ui.rosterPicker.dataset.loadedHero = initialHeroId;
+      }
+    }).catch?.(() => {}).finally?.(() => {
+      if (this.heroConfig.id === initialHeroId) {
+        this._setPreviewLoading(false);
+      }
+    });
     requestAnimationFrame(this._loop);
   }
 
@@ -215,6 +245,15 @@ export class UltramanGame {
       dossierName: document.getElementById('dossier-name'),
       dossierSpecs: document.getElementById('dossier-specs'),
       startMainTitle: document.getElementById('start-main-title'),
+      previewStage: document.getElementById('preview-stage'),
+      btnPreviewHero: document.getElementById('btn-preview-hero'),
+      btnPreviewKaiju: document.getElementById('btn-preview-kaiju'),
+      btnPreviewSpin: document.getElementById('btn-preview-spin'),
+      previewLoadingPill: document.getElementById('preview-loading-pill'),
+      previewNameplate: document.getElementById('preview-nameplate'),
+      previewEyebrow: document.getElementById('preview-eyebrow'),
+      previewName: document.getElementById('preview-name'),
+      previewSpec: document.getElementById('preview-spec'),
       heroActiveInfo: document.getElementById('hero-active-info'),
       kaijuActiveInfo: document.getElementById('kaiju-active-info'),
       rosterPicker: document.getElementById('roster-picker'),
@@ -321,6 +360,7 @@ export class UltramanGame {
   }
 
   _applyResponsiveCamera() {
+    this.camera.clearViewOffset();
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
     this.camera.aspect = aspect;
     if (aspect < 1.0) {
@@ -401,12 +441,20 @@ export class UltramanGame {
 
   _bindEvents(canvas) {
     const handleResize = () => {
-      this._applyResponsiveCamera();
       this.battlePixelRatio = this.isTouchDevice
         ? Math.min(window.devicePixelRatio || 1, 1.35)
         : Math.min(window.devicePixelRatio || 1, 2);
-      this.renderer.setPixelRatio(this.mode === 'menu' ? 1 : this.battlePixelRatio);
+      this.menuPixelRatio = this.isTouchDevice
+        ? Math.min(window.devicePixelRatio || 1, 1.25)
+        : Math.min(window.devicePixelRatio || 1, 1.75);
+      this.renderer.setPixelRatio(this.mode === 'menu' ? this.menuPixelRatio : this.battlePixelRatio);
       this.renderer.setSize(window.innerWidth, window.innerHeight);
+      if (this.mode === 'menu') {
+        this._menuStageRectKey = '';
+        this._syncMenuCamera(1);
+      } else {
+        this._applyResponsiveCamera();
+      }
     };
     window.addEventListener('resize', handleResize);
     const handleOrientation = () => {
@@ -515,9 +563,11 @@ export class UltramanGame {
       if (!file) return;
       this.ui.camStatusMsg.className = 'cam-status-msg';
       this.ui.camStatusMsg.textContent = `正在加载高精度模型 ${file.name}...`;
+      this._setPreviewLoading(true, `正在加载 ${file.name}...`);
       try {
         const loaded = await this.ultraman.loadGLBFromFile(file);
         this.heroConfig = this.ultraman.heroConfig;
+        this._setMenuPreviewTarget('hero', { flash: true });
         const rigMsg = loaded.hasRig
           ? `已绑定 ${loaded.boneCount} 根骨骼（支持体感同步）`
           : '静态模型已载入';
@@ -527,8 +577,44 @@ export class UltramanGame {
       } catch (err) {
         this.ui.camStatusMsg.className = 'cam-status-msg error';
         this.ui.camStatusMsg.textContent = `模型加载失败：${err?.message || '请确认是有效的 .glb 文件'}`;
+      } finally {
+        this._setPreviewLoading(false);
       }
     };
+
+    // Left 3D Preview Stage Controls (Switch Hero/Kaiju preview, Toggle Spin, Drag to Rotate 360°)
+    this.ui.btnPreviewHero?.addEventListener('click', () => {
+      this._setMenuPreviewTarget('hero', { flash: true });
+    });
+    this.ui.btnPreviewKaiju?.addEventListener('click', () => {
+      this._setMenuPreviewTarget('kaiju', { flash: true });
+    });
+    this.ui.btnPreviewSpin?.addEventListener('click', () => {
+      this.menuAutoSpin = !this.menuAutoSpin;
+      this._syncMenuPreviewUI();
+    });
+    if (this.ui.previewStage) {
+      this.ui.previewStage.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('button')) return;
+        this._menuDragActive = true;
+        this._menuDragLastX = e.clientX;
+        this.ui.previewStage.classList.add('is-dragging');
+        this.ui.previewStage.setPointerCapture?.(e.pointerId);
+      });
+      this.ui.previewStage.addEventListener('pointermove', (e) => {
+        if (!this._menuDragActive) return;
+        const dx = e.clientX - this._menuDragLastX;
+        this._menuDragLastX = e.clientX;
+        this.menuPreviewYaw += dx * 0.011;
+      });
+      const stopMenuDrag = () => {
+        if (!this._menuDragActive) return;
+        this._menuDragActive = false;
+        this.ui.previewStage?.classList.remove('is-dragging');
+      };
+      this.ui.previewStage.addEventListener('pointerup', stopMenuDrag);
+      this.ui.previewStage.addEventListener('pointercancel', stopMenuDrag);
+    }
 
     this.ui.btnImportGlb.addEventListener('click', () => this.ui.inputGlbFile.click());
     this.ui.inputGlbFile.addEventListener('change', (e) => {
@@ -669,8 +755,10 @@ export class UltramanGame {
             <img class="roster-card-img" src="${imgUrl}" alt="${hero.cnName}" loading="eager" decoding="async" />
             <span class="roster-card-check" aria-hidden="true">✓</span>
           </div>
-          <span class="roster-card-name">${hero.shortName}</span>
-          <span class="roster-card-sub">${hero.badge}</span>
+          <div class="roster-card-meta">
+            <span class="roster-card-name">${hero.shortName}</span>
+            <span class="roster-card-sub">${hero.badge}</span>
+          </div>
         `;
         btn.addEventListener('click', () => this._selectHero(hero.id));
         this.ui.heroRosterPills.appendChild(btn);
@@ -747,6 +835,427 @@ export class UltramanGame {
       this.ui.restHeroImg.src = new URL(h.photoPoses[2].image, document.baseURI).href;
       this.ui.restHeroImg.alt = `${h.cnName}点赞`;
     }
+    this._syncMenuPreviewUI();
+  }
+
+  _createShowcasePillarTexture() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    // Three.js alphaMap reads the green channel (luminance), so draw an opaque grayscale gradient!
+    const grad = ctx.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0.0, '#000000');
+    grad.addColorStop(0.22, '#222222');
+    grad.addColorStop(0.58, '#666666');
+    grad.addColorStop(0.88, '#dcdcdc');
+    grad.addColorStop(1.0, '#000000');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 64, 256);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  _buildMenuShowcase() {
+    const group = new THREE.Group();
+    group.position.set(0, 0, 0);
+
+    // Subtle dark-blue holographic floor pad makes glowing transformation rings pop against the daytime plaza
+    const floorDisk = new THREE.Mesh(
+      new THREE.CircleGeometry(2.95, 56),
+      new THREE.MeshBasicMaterial({
+        color: 0x06132b,
+        transparent: true,
+        opacity: 0.52,
+        depthWrite: false,
+      })
+    );
+    floorDisk.rotation.x = -Math.PI / 2;
+    floorDisk.position.y = 0.05;
+    group.add(floorDisk);
+
+    const baseRingOuter = new THREE.Mesh(
+      new THREE.TorusGeometry(2.78, 0.105, 12, 56),
+      new THREE.MeshBasicMaterial({
+        color: 0x38e8ff,
+        transparent: true,
+        opacity: 0.94,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    baseRingOuter.rotation.x = Math.PI / 2;
+    baseRingOuter.position.y = 0.11;
+    group.add(baseRingOuter);
+
+    const baseRingMid = new THREE.Mesh(
+      new THREE.RingGeometry(2.16, 2.28, 56),
+      new THREE.MeshBasicMaterial({
+        color: 0xaefaff,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.62,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    baseRingMid.rotation.x = -Math.PI / 2;
+    baseRingMid.position.y = 0.08;
+    group.add(baseRingMid);
+
+    const baseRingInner = new THREE.Mesh(
+      new THREE.RingGeometry(1.66, 1.9, 56),
+      new THREE.MeshBasicMaterial({
+        color: 0xffe478,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    baseRingInner.rotation.x = -Math.PI / 2;
+    baseRingInner.position.y = 0.09;
+    group.add(baseRingInner);
+
+    // BackSide-only gradient transformation light column: glows radiantly BEHIND the character
+    // without washing a milky white veil across the character's face and chest!
+    const pillarTex = this._createShowcasePillarTexture();
+    const pillarCore = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.05, 2.62, 13.5, 32, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xffe478,
+        alphaMap: pillarTex,
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.BackSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    pillarCore.position.y = 6.75;
+    group.add(pillarCore);
+
+    // Sleek glowing transformation halo rings sweeping smoothly upward around the full-body model
+    const risingRing1 = new THREE.Mesh(
+      new THREE.TorusGeometry(2.7, 0.058, 10, 56),
+      new THREE.MeshBasicMaterial({
+        color: 0xffe994,
+        transparent: true,
+        opacity: 0.82,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    risingRing1.rotation.x = Math.PI / 2;
+    group.add(risingRing1);
+
+    const risingRing2 = new THREE.Mesh(
+      new THREE.TorusGeometry(2.42, 0.04, 8, 52),
+      new THREE.MeshBasicMaterial({
+        color: 0x38e8ff,
+        transparent: true,
+        opacity: 0.65,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    risingRing2.rotation.x = Math.PI / 2;
+    group.add(risingRing2);
+
+    // Flash shockwave ring expanding briefly whenever the user picks a new Ultraman or Kaiju
+    const burstRing = new THREE.Mesh(
+      new THREE.TorusGeometry(2.55, 0.11, 10, 56),
+      new THREE.MeshBasicMaterial({
+        color: 0xffe994,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    burstRing.rotation.x = Math.PI / 2;
+    burstRing.position.y = 3.0;
+    group.add(burstRing);
+
+    // Studio showcase lighting (only active while in menu mode)
+    const studioKey = new THREE.DirectionalLight(0xfffaf2, 1.28);
+    studioKey.position.set(5.5, 11.0, 15.5);
+    studioKey.target.position.set(0, 4.1, 0);
+    group.add(studioKey, studioKey.target);
+
+    const studioRim = new THREE.PointLight(0x38e8ff, 5.4, 24);
+    studioRim.position.set(-4.8, 6.4, -5.4);
+    group.add(studioRim);
+
+    const baseLight = new THREE.PointLight(0xffe478, 2.3, 14);
+    baseLight.position.set(0, 1.6, 2.8);
+    group.add(baseLight);
+
+    this.scene.add(group);
+    this.menuShowcase = {
+      group,
+      floorDisk,
+      baseRingOuter,
+      baseRingMid,
+      baseRingInner,
+      pillarCore,
+      risingRing1,
+      risingRing2,
+      burstRing,
+      studioKey,
+      studioRim,
+      baseLight,
+    };
+  }
+
+  _setPreviewLoading(visible, text = '✨ 正在召唤 3D 模型...') {
+    if (!this.ui?.previewLoadingPill) return;
+    this.ui.previewLoadingPill.textContent = text;
+    this.ui.previewLoadingPill.classList.toggle('hidden', !visible);
+  }
+
+  _syncMenuPreviewUI() {
+    const isHero = this.menuPreviewTarget !== 'kaiju';
+    const h = this.heroConfig;
+    const k = this.kaijuConfig;
+    const accentCss = isHero ? (h?.accentCss || '#38e8ff') : (k?.accentCss || '#ff7a2f');
+
+    if (this.ui.previewStage) {
+      this.ui.previewStage.style.setProperty('--preview-accent', accentCss);
+      this.ui.previewStage.dataset.previewTarget = isHero ? 'hero' : 'kaiju';
+      this.ui.previewStage.dataset.previewId = isHero ? h?.id || '' : k?.id || '';
+    }
+    if (this.ui.btnPreviewHero) {
+      this.ui.btnPreviewHero.classList.toggle('active', isHero);
+      this.ui.btnPreviewHero.setAttribute('aria-selected', String(isHero));
+    }
+    if (this.ui.btnPreviewKaiju) {
+      this.ui.btnPreviewKaiju.classList.toggle('active', !isHero);
+      this.ui.btnPreviewKaiju.setAttribute('aria-selected', String(!isHero));
+    }
+    if (this.ui.btnPreviewSpin) {
+      this.ui.btnPreviewSpin.classList.toggle('active', this.menuAutoSpin);
+      this.ui.btnPreviewSpin.setAttribute('aria-pressed', String(this.menuAutoSpin));
+      this.ui.btnPreviewSpin.textContent = this.menuAutoSpin ? '🔄 旋转中' : '⏸ 已静止';
+    }
+    if (this.ui.previewEyebrow) {
+      this.ui.previewEyebrow.textContent = isHero ? h.typeTag : `${k.tagPrefix} · ${k.enName}`;
+    }
+    if (this.ui.previewName) {
+      this.ui.previewName.textContent = isHero ? h.cnName : k.cnName;
+    }
+    if (this.ui.previewSpec) {
+      this.ui.previewSpec.textContent = isHero
+        ? `⚡ 必杀技：${h.beamName}`
+        : `📏 ${k.heightSpec} · ${k.skillSpec}`;
+    }
+
+    // Tint the 3D transformation halo & rim lights to match the previewed Ultraman or Kaiju
+    if (this.menuShowcase) {
+      const s = this.menuShowcase;
+      const primaryHex = isHero
+        ? (h?.beamColors?.sheath ?? 0x38e8ff)
+        : (k?.ringColor ?? 0xff5a14);
+      const secondaryHex = isHero
+        ? (h?.beamColors?.flare ?? 0xffe478)
+        : (k?.beamColor ?? 0xff7a2f);
+
+      s.baseRingOuter.material.color.setHex(primaryHex);
+      s.baseRingMid.material.color.setHex(secondaryHex);
+      s.baseRingInner.material.color.setHex(isHero ? 0xffe478 : secondaryHex);
+      s.pillarCore.material.color.setHex(primaryHex);
+      s.risingRing1.material.color.setHex(isHero ? 0xffe994 : secondaryHex);
+      s.risingRing2.material.color.setHex(primaryHex);
+      s.burstRing.material.color.setHex(isHero ? 0xffe994 : primaryHex);
+      s.studioRim.color.setHex(primaryHex);
+      s.baseLight.color.setHex(isHero ? 0xffe478 : primaryHex);
+
+      const padScale = isHero ? 1.0 : (k?.id === 'five_king' ? 1.34 : 1.24);
+      s.group.scale.set(padScale, isHero ? 1.0 : 1.1, padScale);
+    }
+  }
+
+  _setMenuPreviewTarget(target = 'hero', { flash = true } = {}) {
+    this.menuPreviewTarget = target === 'kaiju' ? 'kaiju' : 'hero';
+    this.menuPreviewYaw = 0.16;
+    if (flash) {
+      this.menuSwitchFlashTimer = 1.0;
+    }
+    this._syncMenuPreviewUI();
+    if (this.mode === 'menu') {
+      this._applyMenuShowcaseVisibility();
+    }
+  }
+
+  _applyMenuShowcaseVisibility() {
+    const showHero = this.menuPreviewTarget !== 'kaiju';
+    this.ultraman.group.visible = showHero;
+    this.kaiju.group.visible = !showHero;
+    if (this.kaiju.targetRing) {
+      this.kaiju.targetRing.visible = false;
+    }
+    if (this.menuShowcase) {
+      this.menuShowcase.group.visible = true;
+    }
+  }
+
+  _enterMenuShowcase(target = 'hero', { resetEntities = true, flash = true } = {}) {
+    if (resetEntities) {
+      this.ultraman.reset();
+      this.kaiju.reset();
+      this.vfx.clear();
+    }
+    this.ultraman.position.set(0, 0, 0);
+    this.kaiju.position.set(0, 0, 0);
+    this.ultraman.isTransforming = false;
+    this.ultraman.isFiringBeam = false;
+    this.ultraman.isShielding = false;
+    this.renderer.setPixelRatio(this.menuPixelRatio);
+    this.renderer.shadowMap.enabled = false;
+    this._menuStageRectKey = '';
+    this._setMenuPreviewTarget(target, { flash });
+    this._syncMenuCamera(1);
+  }
+
+  _leaveMenuShowcase() {
+    if (this.menuShowcase) {
+      this.menuShowcase.group.visible = false;
+    }
+    if (this.kaiju.targetRing) {
+      this.kaiju.targetRing.visible = true;
+    }
+    this.ultraman.group.visible = true;
+    this.ultraman.menuRisePose = false;
+    this._setPreviewLoading(false);
+    this._applyResponsiveCamera();
+    this.renderer.setPixelRatio(this.battlePixelRatio);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.needsUpdate = true;
+    // Recompile shaders cached during shadow-free menu rendering so battle shadows render cleanly
+    this.scene.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) m.needsUpdate = true;
+    });
+  }
+
+  _updateMenuShowcase(dt) {
+    if (this.menuSwitchFlashTimer > 0) {
+      this.menuSwitchFlashTimer = Math.max(0, this.menuSwitchFlashTimer - dt);
+    }
+    if (this.menuAutoSpin && !this._menuDragActive) {
+      this.menuPreviewYaw += dt * 0.55;
+    }
+
+    const showHero = this.menuPreviewTarget !== 'kaiju';
+    this._applyMenuShowcaseVisibility();
+
+    if (showHero) {
+      this.ultraman.position.set(0, 0, 0);
+      this.ultraman.facingYaw = this.menuPreviewYaw;
+      this.ultraman.group.rotation.y = this.menuPreviewYaw;
+      this.ultraman.motionPose = null;
+      // Flash iconic sky-high transformation rise pose for ~0.75s when switching Ultraman, then settle into heroic stance
+      this.ultraman.menuRisePose = this.menuSwitchFlashTimer > 0.25;
+      this.ultraman.animate(this.elapsedTime, dt, 0);
+    } else {
+      this.ultraman.menuRisePose = false;
+      this.kaiju.position.set(0, 0, 0);
+      this.kaiju.facingYaw = this.menuPreviewYaw;
+      this.kaiju.group.rotation.y = this.menuPreviewYaw;
+      this.kaiju.updateMenuIdle(this.elapsedTime, dt);
+    }
+
+    if (!this.menuShowcase) return;
+    const s = this.menuShowcase;
+    const t = this.elapsedTime;
+    const flash = this.menuSwitchFlashTimer; // 1.0 -> 0
+
+    // Base holographic halo shimmer
+    s.baseRingOuter.scale.setScalar(1 + Math.sin(t * 3.2) * 0.03 + flash * 0.08);
+    s.baseRingOuter.material.opacity = 0.84 + Math.sin(t * 4.5) * 0.12;
+    s.baseRingInner.rotation.z = t * 0.6;
+    s.baseRingMid.rotation.z = -t * 0.4;
+
+    // Vertical BackSide gradient light column breathes gently & flares on character switch
+    const pillarScale = 0.98 + Math.sin(t * 2.6) * 0.03 + flash * 0.2;
+    s.pillarCore.scale.set(pillarScale, 1, pillarScale);
+    s.pillarCore.material.opacity = 0.42 + Math.sin(t * 3.0) * 0.07 + flash * 0.36;
+    s.baseLight.intensity = 2.2 + Math.sin(t * 3.8) * 0.35 + flash * 2.6;
+
+    // Dual sleek rising transformation halo rings sweeping gracefully around the full-body model
+    const p1 = (t * 0.42) % 1;
+    s.risingRing1.position.y = 0.25 + p1 * 8.4;
+    const s1 = 0.96 + Math.sin(p1 * Math.PI) * 0.1;
+    s.risingRing1.scale.setScalar(s1);
+    s.risingRing1.material.opacity = Math.sin(p1 * Math.PI) * 0.85;
+
+    const p2 = (t * 0.42 + 0.5) % 1;
+    s.risingRing2.position.y = 0.25 + p2 * 8.4;
+    const s2 = 0.94 + Math.sin(p2 * Math.PI) * 0.12;
+    s.risingRing2.scale.setScalar(s2);
+    s.risingRing2.material.opacity = Math.sin(p2 * Math.PI) * 0.65;
+
+    // Switch-burst shockwave ring
+    if (flash > 0.4) {
+      const bp = 1 - (flash - 0.4) / 0.6; // 0 -> 1 over first 0.6s
+      s.burstRing.visible = true;
+      s.burstRing.position.y = 1.6 + bp * 5.2;
+      s.burstRing.scale.setScalar(0.85 + bp * 1.15);
+      s.burstRing.material.opacity = (1 - bp) * 0.92;
+    } else {
+      s.burstRing.visible = false;
+    }
+  }
+
+  _syncMenuCamera(dt) {
+    const W = Math.max(1, window.innerWidth);
+    const H = Math.max(1, window.innerHeight);
+    const stageEl = this.ui?.previewStage;
+    const rect = stageEl ? stageEl.getBoundingClientRect() : null;
+    const hasStage = rect && rect.width > 40 && rect.height > 40;
+
+    // Safe inner viewport inside the left stage (leaves headroom for top tabs & bottom nameplate!)
+    const topReserve = hasStage ? Math.min(54, rect.height * 0.13) : 48;
+    const bottomReserve = hasStage ? Math.min(106, rect.height * 0.24) : 96;
+    const stageW = hasStage ? rect.width : W * 0.44;
+    const stageH = hasStage ? Math.max(120, rect.height - topReserve - bottomReserve) : H * 0.72;
+    const cx = hasStage ? rect.left + rect.width * 0.5 : W * 0.25;
+    const cy = hasStage ? rect.top + topReserve + stageH * 0.5 : H * 0.48;
+
+    const fov = 40;
+    const rectKey = `${W}|${H}|${Math.round(cx)}|${Math.round(cy)}|${fov}`;
+    if (rectKey !== this._menuStageRectKey) {
+      this._menuStageRectKey = rectKey;
+      this.camera.fov = fov;
+      this.camera.aspect = W / H;
+      // Optical lens shift places world (0, lookY, 0) dead-center in #preview-stage with zero perspective skew!
+      this.camera.setViewOffset(W, H, W * 0.5 - cx, H * 0.5 - cy, W, H);
+      this.camera.updateProjectionMatrix();
+    }
+
+    const isHero = this.menuPreviewTarget !== 'kaiju';
+    const isFiveKing = !isHero && this.kaijuConfig?.id === 'five_king';
+    const subjectH = isHero ? 9.3 : isFiveKing ? 10.4 : 9.7;
+    const subjectW = isHero ? 5.8 : isFiveKing ? 13.4 : 7.8;
+    const targetLookY = isHero ? 4.05 : 4.45;
+
+    const halfTan = Math.tan(THREE.MathUtils.degToRad(fov * 0.5));
+    const availHFrac = Math.max(0.22, (stageH * 0.92) / H);
+    const availWFrac = Math.max(0.22, (stageW * 0.88) / W);
+    const dH = (subjectH / (2 * halfTan)) / availHFrac;
+    const dW = (subjectW / (2 * halfTan * (W / H))) / availWFrac;
+    const desiredDist = Math.max(12.2, Math.max(dH, dW));
+
+    const smooth = dt >= 1 ? 1 : Math.min(1, dt * 8);
+    this._menuCamDist = THREE.MathUtils.lerp(this._menuCamDist, desiredDist, smooth);
+    this._menuCamLookY = THREE.MathUtils.lerp(this._menuCamLookY, targetLookY, smooth);
+
+    const swayX = Math.sin(this.elapsedTime * 0.45) * 0.25;
+    this.camera.position.set(swayX, this._menuCamLookY + 0.72, this._menuCamDist);
+    this.camera.lookAt(0, this._menuCamLookY, 0);
   }
 
   async _selectHero(heroId) {
@@ -757,7 +1266,12 @@ export class UltramanGame {
     saveRosterSelection(this.heroConfig.id, this.kaijuConfig.id);
     this.vfx.setHeroTheme(next);
     this._syncRosterTexts();
+    this._setMenuPreviewTarget('hero', { flash: true });
 
+    const alreadyCached = this.ultraman._glbCache?.has(next.id);
+    if (!alreadyCached) {
+      this._setPreviewLoading(true, `✨ 正在召唤 ${next.shortName}...`);
+    }
     if (this.ui.camStatusMsg) {
       this._rosterStatusUntil = Date.now() + 5000;
       this.ui.camStatusMsg.className = 'cam-status-msg';
@@ -765,11 +1279,18 @@ export class UltramanGame {
     }
     try {
       const loaded = await this.ultraman.setHero(next, (received, total) => {
-        if (!this.ui.camStatusMsg || this.heroConfig.id !== next.id || !total) return;
+        if (!total || this.heroConfig.id !== next.id) return;
         const pct = Math.min(100, Math.round((received / total) * 100));
-        this.ui.camStatusMsg.textContent = `正在加载 ${next.shortName} 模型 (${pct}%)...`;
+        this._setPreviewLoading(true, `✨ 正在召唤 ${next.shortName} (${pct}%)`);
+        if (this.ui.camStatusMsg) {
+          this.ui.camStatusMsg.textContent = `正在加载 ${next.shortName} 模型 (${pct}%)...`;
+        }
       });
       if (this.heroConfig.id === next.id) {
+        this._setPreviewLoading(false);
+        if (!alreadyCached && this.mode === 'menu' && this.menuPreviewTarget === 'hero') {
+          this.menuSwitchFlashTimer = 1.0;
+        }
         if (this.ui.rosterPicker) this.ui.rosterPicker.dataset.loadedHero = next.id;
         if (this.ui.camStatusMsg) {
           this._rosterStatusUntil = Date.now() + 5000;
@@ -779,10 +1300,13 @@ export class UltramanGame {
         }
       }
     } catch {
-      if (this.heroConfig.id === next.id && this.ui.camStatusMsg) {
-        this._rosterStatusUntil = Date.now() + 5000;
-        this.ui.camStatusMsg.className = 'cam-status-msg error';
-        this.ui.camStatusMsg.textContent = `⚠️ ${next.shortName} 模型加载失败，请检查网络后重试`;
+      if (this.heroConfig.id === next.id) {
+        this._setPreviewLoading(false);
+        if (this.ui.camStatusMsg) {
+          this._rosterStatusUntil = Date.now() + 5000;
+          this.ui.camStatusMsg.className = 'cam-status-msg error';
+          this.ui.camStatusMsg.textContent = `⚠️ ${next.shortName} 模型加载失败，请检查网络后重试`;
+        }
       }
     }
   }
@@ -794,7 +1318,12 @@ export class UltramanGame {
     saveRosterSelection(this.heroConfig.id, this.kaijuConfig.id);
     this.vfx.setKaijuTheme(next);
     this._syncRosterTexts();
+    this._setMenuPreviewTarget('kaiju', { flash: true });
 
+    const needsDownload = Boolean(next.modelPath) && !this.kaiju._glbCache?.has(next.id);
+    if (needsDownload) {
+      this._setPreviewLoading(true, `🦖 正在召唤 ${next.shortName}...`);
+    }
     if (this.ui.camStatusMsg) {
       this._rosterStatusUntil = Date.now() + 5000;
       this.ui.camStatusMsg.className = 'cam-status-msg';
@@ -804,11 +1333,18 @@ export class UltramanGame {
     }
     try {
       const loaded = await this.kaiju.setKaiju(next, (received, total) => {
-        if (!this.ui.camStatusMsg || this.kaijuConfig.id !== next.id || !total) return;
+        if (!total || this.kaijuConfig.id !== next.id) return;
         const pct = Math.min(100, Math.round((received / total) * 100));
-        this.ui.camStatusMsg.textContent = `正在召唤 ${next.shortName} (${pct}%)...`;
+        this._setPreviewLoading(true, `🦖 正在召唤 ${next.shortName} (${pct}%)`);
+        if (this.ui.camStatusMsg) {
+          this.ui.camStatusMsg.textContent = `正在召唤 ${next.shortName} (${pct}%)...`;
+        }
       });
       if (this.kaijuConfig.id === next.id) {
+        this._setPreviewLoading(false);
+        if (needsDownload && this.mode === 'menu' && this.menuPreviewTarget === 'kaiju') {
+          this.menuSwitchFlashTimer = 1.0;
+        }
         if (this.ui.rosterPicker) this.ui.rosterPicker.dataset.loadedKaiju = next.id;
         if (this.ui.camStatusMsg) {
           this._rosterStatusUntil = Date.now() + 5000;
@@ -818,10 +1354,13 @@ export class UltramanGame {
         }
       }
     } catch {
-      if (this.kaijuConfig.id === next.id && this.ui.camStatusMsg) {
-        this._rosterStatusUntil = Date.now() + 5000;
-        this.ui.camStatusMsg.className = 'cam-status-msg error';
-        this.ui.camStatusMsg.textContent = `⚠️ ${next.shortName} 模型加载失败，已使用经典熔岩巨兽`;
+      if (this.kaijuConfig.id === next.id) {
+        this._setPreviewLoading(false);
+        if (this.ui.camStatusMsg) {
+          this._rosterStatusUntil = Date.now() + 5000;
+          this.ui.camStatusMsg.className = 'cam-status-msg error';
+          this.ui.camStatusMsg.textContent = `⚠️ ${next.shortName} 模型加载失败，已使用经典熔岩巨兽`;
+        }
       }
     }
   }
@@ -860,6 +1399,7 @@ export class UltramanGame {
     this.ui.startOverlay.classList.remove('hidden');
     this._syncRosterTexts();
     this._syncStartActionLabels(true);
+    this._enterMenuShowcase('hero', { resetEntities: true, flash: true });
   }
 
   _initCameraPreload() {
@@ -1164,6 +1704,7 @@ export class UltramanGame {
       this.ui.endOverlay.classList.add('hidden');
       this.ui.startOverlay.classList.remove('hidden');
       this._syncStartActionLabels(false);
+      this._enterMenuShowcase('hero', { resetEntities: true, flash: true });
       this._syncBGMMode();
     } else if (this.mode === 'victory' || this.mode === 'defeat') {
       this.ui.handsfreeRestart.classList.remove('hidden');
@@ -1260,15 +1801,7 @@ export class UltramanGame {
       return;
     }
     if (this.mode === 'menu') {
-      this.renderer.setPixelRatio(this.battlePixelRatio);
-      this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.needsUpdate = true;
-      // Recompile shaders cached during shadow-free menu rendering so battle shadows render cleanly
-      this.scene.traverse((obj) => {
-        if (!obj.isMesh || !obj.material) return;
-        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-        for (const m of mats) m.needsUpdate = true;
-      });
+      this._leaveMenuShowcase();
     }
     this._clearVictoryBgmTimer();
     this._victoryBgmReady = false;
@@ -2489,9 +3022,7 @@ export class UltramanGame {
 
   _updateCamera(dt) {
     if (this.mode === 'menu') {
-      const sway = Math.sin(this.elapsedTime * 0.4) * 1.4;
-      this.camera.position.set(1.8 + sway, 11.6, 18.6);
-      this.camera.lookAt(0, 3.9, -1.2);
+      this._syncMenuCamera(dt);
       return;
     }
 
@@ -2614,7 +3145,7 @@ export class UltramanGame {
       return;
     }
     if (this.mode === 'menu') {
-      if (now - this._lastMenuFrame < 49) return;
+      if (now - this._lastMenuFrame < 32) return;
       this._lastMenuFrame = now;
     }
 
@@ -2651,9 +3182,7 @@ export class UltramanGame {
     this.arena.update(this.elapsedTime, dt);
 
     if (this.mode === 'menu') {
-      this.ultraman.motionPose = this.motionEnabled && poseState?.detected ? poseState.avatarPose : null;
-      this.ultraman.animate(this.elapsedTime, dt, 0);
-      this.kaiju.updateMenuIdle(this.elapsedTime, dt);
+      this._updateMenuShowcase(dt);
     } else if (this.mode === 'transform') {
       if (this.motionEnabled && poseState?.detected) {
         this.ultraman.transformProgress = poseState.transformRaiseProgress;
