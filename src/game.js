@@ -240,6 +240,7 @@ export class UltramanGame {
       restGuardPills: Array.from(document.querySelectorAll('#rest-guard-pills .rest-pill')),
       endRestNotice: document.getElementById('end-rest-notice'),
       restOverlay: document.getElementById('rest-overlay'),
+      restHeroImg: document.querySelector('#rest-overlay .rest-hero-img'),
       restTitle: document.getElementById('rest-title'),
       restDesc: document.getElementById('rest-desc'),
       restSummaryPill: document.getElementById('rest-summary-pill'),
@@ -742,12 +743,17 @@ export class UltramanGame {
     if (this.ui.dossierSpecs) {
       this.ui.dossierSpecs.innerHTML = `<span>身高：<strong>${k.heightSpec}</strong></span><span>体重：<strong>${k.weightSpec}</strong></span><span>绝招：<strong>${k.skillSpec}</strong></span>`;
     }
+    if (this.ui.restHeroImg && h.photoPoses?.[2]?.image) {
+      this.ui.restHeroImg.src = new URL(h.photoPoses[2].image, document.baseURI).href;
+      this.ui.restHeroImg.alt = `${h.cnName}点赞`;
+    }
   }
 
   async _selectHero(heroId) {
     const next = getHeroById(heroId);
     if (!next) return;
     this.heroConfig = next;
+    this.photoPoseIndex = 0;
     saveRosterSelection(this.heroConfig.id, this.kaijuConfig.id);
     this.vfx.setHeroTheme(next);
     this._syncRosterTexts();
@@ -1742,24 +1748,31 @@ export class UltramanGame {
     return `ultraman-${compact}-${seqStr}.png`;
   }
 
+  _getActivePhotoPoses() {
+    const list = this.heroConfig?.photoPoses;
+    return Array.isArray(list) && list.length > 0 ? list : PHOTO_POSES;
+  }
+
   _ensurePhotoStickersLoaded() {
-    for (const pose of PHOTO_POSES) {
-      if (!pose.image || this._photoStickerImgs[pose.id]) continue;
+    const poses = this._getActivePhotoPoses();
+    for (const pose of poses) {
+      if (!pose.image || this._photoStickerImgs[pose.image]) continue;
       const img = new Image();
       img.decoding = 'async';
       img.onload = () => {
         if (this.photoStudioMode === 'preview') this._renderPhotoFrame();
       };
       img.src = new URL(pose.image, document.baseURI).href;
-      this._photoStickerImgs[pose.id] = img;
+      this._photoStickerImgs[pose.image] = img;
     }
   }
 
   _cyclePhotoPose() {
-    this.photoPoseIndex = (this.photoPoseIndex + 1) % PHOTO_POSES.length;
-    const pose = PHOTO_POSES[this.photoPoseIndex];
-    const useSticker = Boolean(this.heroConfig?.useStickerPoses);
-    const sticker = useSticker ? this._photoStickerImgs[pose.id] : null;
+    const poses = this._getActivePhotoPoses();
+    this.photoPoseIndex = (this.photoPoseIndex + 1) % poses.length;
+    const pose = poses[this.photoPoseIndex] || poses[0];
+    const useSticker = Boolean(this.heroConfig?.useStickerPoses && pose.image);
+    const sticker = useSticker ? this._photoStickerImgs[pose.image] : null;
     if (!sticker || !sticker.complete || !sticker.naturalWidth) {
       this._renderDynaPhotoCutout();
     }
@@ -1773,9 +1786,10 @@ export class UltramanGame {
     }
   }
 
-  // Render a crisp transparent 3D portrait cutout of Ultraman Dyna using the existing WebGLRenderer (0 extra GPU contexts!)
+  // Render a crisp transparent 3D portrait cutout of Ultraman using the existing WebGLRenderer (fallback for custom uploaded .glb!)
   _renderDynaPhotoCutout() {
-    const pose = PHOTO_POSES[this.photoPoseIndex] || PHOTO_POSES[0];
+    const poses = this._getActivePhotoPoses();
+    const pose = poses[this.photoPoseIndex % poses.length] || poses[0];
     const w = 420;
     const h = 540;
 
@@ -1902,7 +1916,8 @@ export class UltramanGame {
     this._unlockAudioOnGesture();
     this._cancelPhotoCountdown();
 
-    const pose = PHOTO_POSES[this.photoPoseIndex] || PHOTO_POSES[0];
+    const poses = this._getActivePhotoPoses();
+    const pose = poses[this.photoPoseIndex % poses.length] || poses[0];
     this.photoCountdownSec = seconds;
 
     const showTick = (sec) => {
@@ -1945,10 +1960,12 @@ export class UltramanGame {
     this.sound.stopBeam();
     this._cancelPhotoCountdown();
 
+    const poses = this._getActivePhotoPoses();
+    this.photoPoseIndex = this.photoPoseIndex % poses.length;
     const useSticker = Boolean(this.heroConfig?.useStickerPoses);
     if (useSticker) this._ensurePhotoStickersLoaded();
-    const pose = PHOTO_POSES[this.photoPoseIndex] || PHOTO_POSES[0];
-    const sticker = useSticker ? this._photoStickerImgs[pose.id] : null;
+    const pose = poses[this.photoPoseIndex] || poses[0];
+    const sticker = useSticker && pose.image ? this._photoStickerImgs[pose.image] : null;
     if (!sticker || !sticker.complete || !sticker.naturalWidth) {
       this._renderDynaPhotoCutout();
     }
@@ -2030,10 +2047,11 @@ export class UltramanGame {
     ctx.drawImage(source, sx, sy, sw, sh, 0, 0, cw, ch);
     ctx.restore();
 
-    // Composite high-detail Ultraman portrait on the right side (HD stickers for Dyna Flash, live 3D cutout for all other heroes!)
-    const pose = PHOTO_POSES[this.photoPoseIndex] || PHOTO_POSES[0];
-    const useSticker = Boolean(this.heroConfig?.useStickerPoses);
-    const stickerImg = useSticker ? this._photoStickerImgs[pose.id] : null;
+    // Composite high-detail AI tokusatsu studio sticker on the right side for all 6 built-in Ultraman heroes!
+    const poses = this._getActivePhotoPoses();
+    const pose = poses[this.photoPoseIndex % poses.length] || poses[0];
+    const useSticker = Boolean(this.heroConfig?.useStickerPoses && pose.image);
+    const stickerImg = useSticker ? this._photoStickerImgs[pose.image] : null;
     const hasSticker = Boolean(stickerImg && stickerImg.complete && stickerImg.naturalWidth > 0);
     const portraitSource = hasSticker ? stickerImg : this._dynaCutoutCanvas;
 
