@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { checkOfflineReady } from './assetUrls.js';
 import { buildArena } from './arena.js';
 import { SoundEngine } from './audio.js';
+import { TokusatsuBGM } from './bgm.js';
 import { Kaiju } from './kaiju.js';
 import { diagnoseCameraEnvironment, UpperBodyPoseTracker } from './poseTracker.js';
 import { Ultraman } from './ultraman.js';
@@ -75,6 +76,10 @@ export class UltramanGame {
     this.container = document.getElementById('canvas-container');
     this.sound = new SoundEngine();
     this.voice = new VoiceManager();
+    this.bgm = new TokusatsuBGM();
+    this.voice.onSpeakingChange = (speaking) => this.bgm.setDucked(speaking);
+    this._victoryBgmTimer = null;
+    this._victoryBgmReady = false;
 
     this.mode = 'menu';
     this._lastMenuFrame = -Infinity;
@@ -176,6 +181,7 @@ export class UltramanGame {
 
     this._resetEntities();
     this._syncRestGuardUI();
+    this._syncBgmButtonUI();
     requestAnimationFrame(this._loop);
   }
 
@@ -242,6 +248,7 @@ export class UltramanGame {
       medalBadge: document.getElementById('medal-badge'),
       btnBeam: document.getElementById('btn-beam'),
       btnPunch: document.getElementById('btn-punch'),
+      btnBgm: document.getElementById('btn-bgm'),
       btnMute: document.getElementById('btn-mute'),
       btnCalibrate: document.getElementById('btn-calibrate'),
       btnRotateCam: document.getElementById('btn-rotate-cam'),
@@ -309,6 +316,57 @@ export class UltramanGame {
   _unlockAudioOnGesture() {
     this.sound.init();
     this.voice.unlock(this.sound.ctx);
+    this.bgm.attachContext(this.sound.ctx);
+  }
+
+  _clearVictoryBgmTimer() {
+    if (this._victoryBgmTimer) {
+      clearTimeout(this._victoryBgmTimer);
+      this._victoryBgmTimer = null;
+    }
+  }
+
+  _syncBgmButtonUI() {
+    if (this.ui.btnBgm) {
+      const labelEl = this.ui.btnBgm.querySelector('.bgm-label');
+      if (labelEl) {
+        labelEl.textContent = this.bgm.enabled ? '音乐' : '关音乐';
+      } else {
+        this.ui.btnBgm.textContent = this.bgm.enabled ? '♫ 音乐' : '♫ 关音乐';
+      }
+      this.ui.btnBgm.classList.toggle('is-off', !this.bgm.enabled || this.sound.muted);
+    }
+    if (this.ui.btnMute) {
+      this.ui.btnMute.classList.toggle('is-off', this.sound.muted);
+    }
+  }
+
+  _computeDesiredBgmMode() {
+    if (document.hidden || this._restOverlayOpen || this.photoStudioMode !== 'idle') {
+      return 'off';
+    }
+    if (this.mode === 'transform' || this.mode === 'kaiju_intro') {
+      return 'intro';
+    }
+    if (this.mode === 'playing') {
+      if (
+        this.clashActive ||
+        this.waveType === 'beam_clash' ||
+        this.stars >= this.maxStars ||
+        this.kaiju.enraged
+      ) {
+        return 'climax';
+      }
+      return 'battle';
+    }
+    if (this.mode === 'victory') {
+      return this._victoryBgmReady ? 'victory' : 'off';
+    }
+    return 'off';
+  }
+
+  _syncBGMMode() {
+    this.bgm.setMode(this._computeDesiredBgmMode());
   }
 
   _bindEvents(canvas) {
@@ -375,11 +433,25 @@ export class UltramanGame {
       this.beamHeld = false;
     });
 
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        this.sound.stopBeam();
+        this.bgm.suspend();
+      } else {
+        this.bgm.resumeIfNeeded();
+        this._syncBGMMode();
+      }
+    });
+    window.addEventListener('pagehide', () => {
+      this.sound.stopBeam();
+      this.bgm.suspend();
+    });
+
     // Mouse combat controls (disabled during webcam motion mode so clicks never cause phantom attacks!)
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('mousedown', (e) => {
       if (this.mode !== 'playing' || this.motionEnabled) return;
-      this.sound.init();
+      this._unlockAudioOnGesture();
       if (e.button === 0) {
         this._triggerMelee();
       } else if (e.button === 2) {
@@ -507,11 +579,20 @@ export class UltramanGame {
     window.addEventListener('mouseup', endBeamBtn);
     window.addEventListener('touchend', endBeamBtn);
 
+    this.ui.btnBgm?.addEventListener('click', () => {
+      this._unlockAudioOnGesture();
+      this.bgm.toggleEnabled();
+      this._syncBgmButtonUI();
+      this._syncBGMMode();
+    });
+
     this.ui.btnMute.addEventListener('click', () => {
       this._unlockAudioOnGesture();
       const muted = this.sound.toggleMute();
       this.voice.setMuted(muted);
+      this.bgm.setMuted(muted);
       this.ui.btnMute.textContent = muted ? '🔇 静音' : '🔊 声音';
+      this._syncBgmButtonUI();
     });
 
     if (this.ui.appVersionTag) {
@@ -735,8 +816,11 @@ export class UltramanGame {
 
   _showRestOverlay({ allowPhoto = false } = {}) {
     this._cancelPhotoCountdown();
+    this._clearVictoryBgmTimer();
+    this._victoryBgmReady = false;
     this.sound.stopBeam();
     this._restOverlayOpen = true;
+    this._syncBGMMode();
     this.poseTracker.setPaused(true);
 
     const rounds = Math.max(1, this.restGuard.roundsPlayed);
@@ -759,6 +843,7 @@ export class UltramanGame {
     this._restOverlayOpen = false;
     this.ui.restOverlay?.classList.add('hidden');
     this.ui.parentGateBox?.classList.add('hidden');
+    this._syncBGMMode();
   }
 
   _acceptRestCeremony() {
@@ -835,6 +920,7 @@ export class UltramanGame {
       this.ui.hud.classList.add('hidden');
       this.ui.endOverlay.classList.add('hidden');
       this.ui.startOverlay.classList.remove('hidden');
+      this._syncBGMMode();
     } else if (this.mode === 'victory' || this.mode === 'defeat') {
       this.ui.handsfreeRestart.classList.remove('hidden');
     }
@@ -934,6 +1020,8 @@ export class UltramanGame {
         for (const m of mats) m.needsUpdate = true;
       });
     }
+    this._clearVictoryBgmTimer();
+    this._victoryBgmReady = false;
     this.voice.prefetchRemaining();
     this._resetEntities();
     this.ui.startOverlay.classList.add('hidden');
@@ -941,6 +1029,7 @@ export class UltramanGame {
     this.ui.hud.classList.remove('hidden');
 
     this.mode = 'transform';
+    this._syncBGMMode();
     this.ultraman.isTransforming = true;
     this.ultraman.transformProgress = 0;
     this.kaiju.group.visible = false;
@@ -1087,6 +1176,7 @@ export class UltramanGame {
       this.ui.clashBarFill.style.width = '36%';
       this.voice.play('wave_beam', true);
     }
+    this._syncBGMMode();
   }
 
   _updateWaveDirector(dt) {
@@ -1139,6 +1229,7 @@ export class UltramanGame {
           this.clashActive = true;
           this.kaiju.setBeamClashPose(true);
           this.sound.playKaijuRoar();
+          this._syncBGMMode();
         }
         // Slower, more epic ~4s beam clash tug-of-war so kids enjoy a longer laser blast!
         this.clashProgress = Math.min(1.0, this.clashProgress + dt * 0.16);
@@ -1309,6 +1400,9 @@ export class UltramanGame {
     this.vfx.updateBeamClash(false, this.kaiju.getMouthWorld(), this.kaiju.getCenterWorld(), this.elapsedTime);
     this.ui.wavePrompt.classList.add('hidden');
     this.sound.stopBeam();
+    this._clearVictoryBgmTimer();
+    this._victoryBgmReady = false;
+    this.bgm.setMode('off');
 
     this.restGuard.roundsPlayed += 1;
     this._saveRestGuard();
@@ -1323,6 +1417,13 @@ export class UltramanGame {
         this.sound.playVictory();
         this.voice.play('victory', true);
       }, 450);
+      this._victoryBgmTimer = setTimeout(() => {
+        this._victoryBgmTimer = null;
+        if (this.mode === 'victory' && !this._restOverlayOpen && this.photoStudioMode === 'idle') {
+          this._victoryBgmReady = true;
+          this._syncBGMMode();
+        }
+      }, 1050);
     } else {
       this.voice.play('defeat', true);
     }
@@ -1603,6 +1704,9 @@ export class UltramanGame {
     }
 
     this.photoStudioMode = 'preview';
+    this._clearVictoryBgmTimer();
+    this._victoryBgmReady = false;
+    this._syncBGMMode();
     this.poseTracker.setPaused(true);
     this.ui.photoPreviewWrap.classList.remove('hidden');
     this.ui.photoLiveCanvas.classList.remove('hidden');
@@ -1629,6 +1733,7 @@ export class UltramanGame {
   _closePhotoStudio() {
     this._cancelPhotoCountdown();
     this.photoStudioMode = 'idle';
+    this._syncBGMMode();
     this.poseTracker.setPaused(false);
     this.poseTracker.setIdleThrottle(this.mode === 'victory' || this.mode === 'defeat');
     this.ui.photoPreviewWrap.classList.add('hidden');
@@ -2109,6 +2214,7 @@ export class UltramanGame {
       this.sound.playKaijuRoar();
       this._showAlert('WARNING · 怪兽进入生气形态！', 2.4);
       this.vfx.spawnShockwave(this.kaiju.position, 16, 22, 0xff2222, false);
+      this._syncBGMMode();
     }
   }
 

@@ -78,6 +78,8 @@ export class VoiceManager {
     this.lastSpokenId = null;
     this.lastSpokenAt = 0;
     this._prefetchedIds = new Set();
+    this.onSpeakingChange = null;
+    this._isSpeaking = false;
 
     this._initTTS();
     // Only prefetch the first 2 opening clips at startup so we don't compete with 3D model & AI pose engine!
@@ -197,6 +199,17 @@ export class VoiceManager {
     return task;
   }
 
+  _setSpeaking(speaking) {
+    const next = Boolean(speaking);
+    if (this._isSpeaking === next) return;
+    this._isSpeaking = next;
+    try {
+      this.onSpeakingChange?.(next);
+    } catch {
+      // Ignore callback errors
+    }
+  }
+
   setMuted(muted) {
     this.muted = muted;
     if (muted) this.stop();
@@ -205,6 +218,7 @@ export class VoiceManager {
   stop() {
     if (this.currentSource) {
       try {
+        this.currentSource.onended = null;
         this.currentSource.stop(0);
         this.currentSource.disconnect();
       } catch {
@@ -214,6 +228,8 @@ export class VoiceManager {
     }
     if (this.currentHtmlAudio) {
       try {
+        this.currentHtmlAudio.onended = null;
+        this.currentHtmlAudio.onerror = null;
         this.currentHtmlAudio.pause();
         this.currentHtmlAudio.currentTime = 0;
       } catch {
@@ -228,6 +244,7 @@ export class VoiceManager {
         // ignore
       }
     }
+    this._setSpeaking(false);
   }
 
   async play(clipId, force = false) {
@@ -266,12 +283,17 @@ export class VoiceManager {
           source.connect(gain);
           gain.connect(this.ctx.destination);
           source.onended = () => {
-            if (this.currentSource === source) this.currentSource = null;
+            if (this.currentSource === source) {
+              this.currentSource = null;
+              this._setSpeaking(false);
+            }
           };
           this.currentSource = source;
+          this._setSpeaking(true);
           source.start(0);
           return;
         } catch {
+          this._setSpeaking(false);
           // fall through to HTMLAudio / TTS fallback
         }
       }
@@ -281,10 +303,24 @@ export class VoiceManager {
     try {
       const audio = new Audio(resolveAssetUrl(cfg.file));
       audio.volume = 0.96;
+      audio.onended = () => {
+        if (this.currentHtmlAudio === audio) {
+          this.currentHtmlAudio = null;
+          this._setSpeaking(false);
+        }
+      };
+      audio.onerror = () => {
+        if (this.currentHtmlAudio === audio) {
+          this.currentHtmlAudio = null;
+          this._setSpeaking(false);
+        }
+      };
       this.currentHtmlAudio = audio;
       await audio.play();
+      this._setSpeaking(true);
       return;
     } catch {
+      this._setSpeaking(false);
       // fall through to TTS
     }
 
@@ -300,8 +336,12 @@ export class VoiceManager {
       utter.pitch = 1.08;
       utter.volume = 0.95;
       if (this.zhVoice) utter.voice = this.zhVoice;
+      utter.onstart = () => this._setSpeaking(true);
+      utter.onend = () => this._setSpeaking(false);
+      utter.onerror = () => this._setSpeaking(false);
       window.speechSynthesis.speak(utter);
     } catch {
+      this._setSpeaking(false);
       // ignore TTS errors
     }
   }

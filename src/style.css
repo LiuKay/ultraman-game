@@ -922,6 +922,7 @@ body {
 
 .hud-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   pointer-events: auto;
   justify-content: flex-end;
@@ -1489,6 +1490,26 @@ body {
 .action-btn:active,
 .icon-btn:active {
   transform: scale(0.95);
+}
+
+.bgm-btn {
+  border-color: rgba(56, 232, 255, 0.42);
+}
+
+.bgm-icon {
+  color: var(--specium-cyan);
+  font-size: 13px;
+  font-weight: 900;
+}
+
+.icon-btn.is-off {
+  opacity: 0.62;
+  border-color: rgba(255, 255, 255, 0.16);
+  color: var(--text-muted);
+}
+
+.icon-btn.is-off .bgm-icon {
+  color: var(--text-muted);
 }
 
 .beam-btn {
