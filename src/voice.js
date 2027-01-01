@@ -11,8 +11,9 @@ function resolveAssetUrl(relPath) {
 
 const V3_DIR = 'audio/voice/v3/';
 
-function v3Clip(id, text) {
-  return { file: `${V3_DIR}${id}.mp3`, text, originOnly: true };
+function v3Clip(id, text, ver = 1) {
+  const qs = ver > 1 ? `?v=${ver}` : '';
+  return { file: `${V3_DIR}${id}.mp3${qs}`, text, originOnly: true };
 }
 
 export const VOICE_CLIPS = {
@@ -33,9 +34,9 @@ export const VOICE_CLIPS = {
   transform_done_dyna_miracle: v3Clip('transform_done_dyna_miracle', '星海奇迹！戴拿奇迹型，闪光登场！'),
 
   // Hero-specific laser beam ignition shouts (ONLY played when firing starts!)
-  beam_fire_dyna_flash: v3Clip('beam_fire_dyna_flash', '索尔捷特光线！'),
-  beam_fire_tiga_multi: v3Clip('beam_fire_tiga_multi', '哉佩利敖光线！'),
-  beam_fire_zero_beyond: v3Clip('beam_fire_zero_beyond', '双生赛罗射线！'),
+  beam_fire_dyna_flash: v3Clip('beam_fire_dyna_flash', '索尔捷特光线！', 2),
+  beam_fire_tiga_multi: v3Clip('beam_fire_tiga_multi', '哉佩利敖光线！', 2),
+  beam_fire_zero_beyond: v3Clip('beam_fire_zero_beyond', '双生赛罗射线！', 2),
   beam_fire_ginga: v3Clip('beam_fire_ginga', '银河十字光线！'),
   beam_fire_dyna_strong: v3Clip('beam_fire_dyna_strong', '加尔奈特轰炸！'),
   beam_fire_dyna_miracle: v3Clip('beam_fire_dyna_miracle', '立波留姆光波！'),

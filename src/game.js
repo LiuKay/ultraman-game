@@ -152,6 +152,7 @@ export class UltramanGame {
     this._kaijuIntroVoiceDone = false;
     this._kaijuIntroPauseLeft = 0;
     this._lastBeamShoutAt = 0;
+    this._skillCalloutTimer = null;
     this._eyeLaserBlockRewarded = false;
     this._eyeLaserDmgAccum = 0;
     this.skillsLeftInWave = 0;
@@ -249,6 +250,9 @@ export class UltramanGame {
       endOverlay: document.getElementById('end-overlay'),
       screenFlash: document.getElementById('screen-flash'),
       transformBanner: document.getElementById('transform-banner'),
+      skillCallout: document.getElementById('skill-callout'),
+      skillCalloutSub: document.getElementById('skill-callout-sub'),
+      skillCalloutTitle: document.getElementById('skill-callout-title'),
       transformEyebrow: document.querySelector('#transform-banner .transform-eyebrow'),
       transformTitle: document.getElementById('transform-title'),
       transformTrack: document.querySelector('#transform-banner .transform-track'),
@@ -1413,6 +1417,7 @@ export class UltramanGame {
     }
     this._cancelPhotoCountdown();
     this._clearVictoryBgmTimer();
+    this._hideSkillCallout();
     this._victoryBgmReady = false;
     this.sound.stopBeam();
     this.photoStudioMode = 'idle';
@@ -1627,6 +1632,7 @@ export class UltramanGame {
   _showRestOverlay({ allowPhoto = false } = {}) {
     this._cancelPhotoCountdown();
     this._clearVictoryBgmTimer();
+    this._hideSkillCallout();
     this._victoryBgmReady = false;
     this.sound.stopBeam();
     this._restOverlayOpen = true;
@@ -1800,6 +1806,7 @@ export class UltramanGame {
     this.clashProgress = 0.35;
     this.lastCheerCombo = 0;
     this._lastBeamShoutAt = 0;
+    this._skillCalloutTimer = null;
     this._eyeLaserBlockRewarded = false;
     this._eyeLaserDmgAccum = 0;
     this.skillsLeftInWave = 0;
@@ -1810,6 +1817,7 @@ export class UltramanGame {
     this.poseTracker.setBarrageMode(false);
     this.poseTracker.setBeamMode(false);
     this.ui.floatingLayer.innerHTML = '';
+    this._hideSkillCallout();
     this.ui.handsfreeFill.style.width = '0%';
     this.ui.photoPreviewWrap.classList.add('hidden');
     this.ui.kaijuDossier.classList.add('hidden');
@@ -1955,15 +1963,48 @@ export class UltramanGame {
     });
   }
 
+  _hideSkillCallout() {
+    if (this._skillCalloutTimer) {
+      clearTimeout(this._skillCalloutTimer);
+      this._skillCalloutTimer = null;
+    }
+    if (this.ui.skillCallout) {
+      this.ui.skillCallout.classList.add('hidden');
+      this.ui.skillCallout.classList.remove('active', 'is-kaiju');
+    }
+  }
+
+  _showSkillCallout(title, sub, accentCss = '#38e8ff', { isKaiju = false, durationMs = 2400 } = {}) {
+    const el = this.ui.skillCallout;
+    if (!el) return;
+    if (this._skillCalloutTimer) {
+      clearTimeout(this._skillCalloutTimer);
+      this._skillCalloutTimer = null;
+    }
+    el.style.setProperty('--skill-accent', accentCss);
+    el.classList.toggle('is-kaiju', Boolean(isKaiju));
+    if (this.ui.skillCalloutSub) this.ui.skillCalloutSub.textContent = sub;
+    if (this.ui.skillCalloutTitle) this.ui.skillCalloutTitle.textContent = title;
+    el.classList.remove('hidden', 'active');
+    void el.offsetWidth;
+    el.classList.add('active');
+    this._skillCalloutTimer = setTimeout(() => {
+      this._skillCalloutTimer = null;
+      el.classList.add('hidden');
+      el.classList.remove('active');
+    }, durationMs);
+  }
+
   _playHeroBeamShout() {
     const now = performance.now();
     if (now - this._lastBeamShoutAt < 3200) return;
     this._lastBeamShoutAt = now;
     this.voice.playHero('beam_fire', this.heroConfig.id, true);
-    this._spawnFloatingText(
-      this.ultraman.position.clone().add(new THREE.Vector3(0, 7.4, 0)),
+    this._showSkillCallout(
       `⚡ ${this.heroConfig.beamName}！`,
-      'crit'
+      `${this.heroConfig.enName} · 必杀光线`,
+      this.heroConfig.accentCss || '#38e8ff',
+      { isKaiju: false, durationMs: 2400 }
     );
   }
 
@@ -2045,6 +2086,10 @@ export class UltramanGame {
         this.ui.waveSub.textContent = '五帝王专属绝招 · 左手眼Q巨眼激光！';
         this.ui.waveTitle.textContent = '大眼睛要发激光啦！摆十字挡住，或挥手打断它！';
         this.voice.play('skill_five_king_eye', true);
+        this._showSkillCallout('👁️ 眼Q巨眼激光！', 'FIVE KING · 五帝王绝招', '#d058ff', {
+          isKaiju: true,
+          durationMs: 2300,
+        });
       } else {
         this.waveTimer = 9.5;
         this.waveSubTimer = 0.75;
@@ -2053,6 +2098,10 @@ export class UltramanGame {
         this.ui.waveSub.textContent = '哥莫拉专属绝招 · 超振动波！';
         this.ui.waveTitle.textContent = '哥莫拉头角发射超振动波！快挥手打碎光环！';
         this.voice.play('skill_gomora_wave', true);
+        this._showSkillCallout('⚡ 超振动波！', 'GOMORA · 哥莫拉绝招', '#ff9f24', {
+          isKaiju: true,
+          durationMs: 2300,
+        });
       }
     } else if (next === 'throw') {
       this.waveTimer = 9.5;
@@ -2332,6 +2381,7 @@ export class UltramanGame {
     );
     this.vfx.updateBeamClash(false, this.kaiju.getMouthWorld(), this.kaiju.getCenterWorld(), this.elapsedTime);
     this.vfx.updateEyeLaser(false, this.kaiju.getEyeOriginWorld(), this.ultraman.position, this.elapsedTime);
+    this._hideSkillCallout();
     this.ui.wavePrompt.classList.add('hidden');
     this.sound.stopBeam();
     this._clearVictoryBgmTimer();

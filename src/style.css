@@ -168,6 +168,100 @@ body {
   transition: none;
 }
 
+/* Tokusatsu Signature Skill Callout Banner (syncs with laser / boss skill shout!) */
+.skill-callout {
+  --skill-accent: #38e8ff;
+  position: fixed;
+  top: clamp(92px, 14vh, 136px);
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  z-index: 22;
+  pointer-events: none;
+  padding: 0 16px;
+}
+
+.skill-callout-plate {
+  position: relative;
+  padding: 11px 38px 13px;
+  border-radius: 12px;
+  background: linear-gradient(
+    115deg,
+    rgba(6, 16, 40, 0.92) 0%,
+    rgba(14, 38, 82, 0.94) 50%,
+    rgba(6, 16, 40, 0.92) 100%
+  );
+  border: 2px solid var(--skill-accent);
+  border-left-width: 6px;
+  border-right-width: 6px;
+  box-shadow:
+    0 12px 34px rgba(0, 0, 0, 0.62),
+    0 0 28px var(--skill-accent),
+    inset 0 0 22px rgba(255, 255, 255, 0.14);
+  text-align: center;
+}
+
+.skill-callout.is-kaiju .skill-callout-plate {
+  background: linear-gradient(
+    115deg,
+    rgba(30, 8, 42, 0.94) 0%,
+    rgba(62, 14, 58, 0.94) 50%,
+    rgba(24, 8, 34, 0.94) 100%
+  );
+}
+
+.skill-callout-sub {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.24em;
+  color: var(--skill-accent);
+  text-transform: uppercase;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.85);
+  margin-bottom: 3px;
+}
+
+.skill-callout-title {
+  font-size: clamp(24px, 4vw, 44px);
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.08em;
+  line-height: 1.15;
+  white-space: nowrap;
+  color: #ffffff;
+  text-shadow:
+    0 3px 14px rgba(0, 0, 0, 0.92),
+    0 0 16px var(--skill-accent),
+    0 0 32px var(--skill-accent);
+}
+
+.skill-callout.active .skill-callout-plate {
+  animation: skill-callout-slam 2.35s cubic-bezier(0.16, 0.92, 0.24, 1) forwards;
+}
+
+@keyframes skill-callout-slam {
+  0% {
+    opacity: 0.95;
+    transform: translateY(-10px) scale(1.14);
+  }
+  12% {
+    opacity: 1;
+    transform: translateY(0) scale(1.03);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  82% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.96);
+  }
+}
+
 /* Opening Transformation Ritual Banner */
 .transform-banner {
   position: fixed;
