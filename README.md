@@ -18,6 +18,9 @@
   <img src="https://img.shields.io/badge/PWA-离线秒开-38e8ff?style=flat-square&logo=pwa&logoColor=061326" alt="PWA Offline" />
   <img src="https://img.shields.io/badge/EdgeOne_Makers-极速托管-0052D9?style=flat-square&logo=tencentqq&logoColor=white" alt="EdgeOne Makers" />
   <img src="https://img.shields.io/badge/Privacy-100%25_本地识别不上传-22c55e?style=flat-square" alt="Privacy Local AI" />
+  <a href="./LICENSE">
+    <img src="https://img.shields.io/badge/License-MIT_(Code_Only)-3b82f6?style=flat-square" alt="MIT License (Code Only)" />
+  </a>
 </p>
 
 <br />
@@ -176,7 +179,14 @@ npm run preview
 
 ---
 
-## 📜 版权与免责声明（Disclaimer）
+## 📄 开源协议与免责声明（License & Disclaimer）
+
+### 开源协议（仅限原创源代码）
+本仓库内的**原创源代码**（`src/`、`index.html`、`vite.config.js`、`public/sw.js` 等）采用 **[MIT License](LICENSE)** 开源。
+
+> ⚠️ **授权范围除外说明**：[LICENSE](LICENSE) 中的 MIT 授权**仅适用于本项目的原创源代码，不包含** `public/models/`、`public/images/`、`public/audio/` 目录下的第三方 3D 模型、AI 模型权重、同人合影立绘与中文配音素材。上述素材均受其原权利方或原协议约束，不随代码一并授予商用或二次分发许可。
+
+### 版权与免责声明
 
 本项目为**个人前端技术学习、体感交互实验与家庭亲子娱乐用途的非官方同人作品（Unofficial Fan Project）**，完全免费且不含任何广告、收费、打赏或商业推广行为：
 
