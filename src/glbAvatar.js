@@ -444,22 +444,6 @@ export function rotateRigBone(glb, key, rx, ry, rz, alpha) {
   _qTargetLocal.copy(_qParentInv).multiply(_qDesiredWorld);
   bone.quaternion.slerp(_qTargetLocal, alpha);
   bone.updateMatrixWorld(true);
-
-  // Sync any sibling twist/helper bones (e.g. Bip001 UpArmTwist / ForeTwist / ThighTwist / CalfTwist) in lockstep!
-  const followers = glb.rigFollowers?.[key];
-  if (followers && followers.length > 0) {
-    for (const fBone of followers) {
-      const fRestW = glb.followerRestQuats?.get(fBone);
-      if (!fRestW || !fBone.parent) continue;
-      _qDesiredWorld.copy(wrapperW).multiply(_qDelta).multiply(fRestW);
-      fBone.parent.updateMatrixWorld(true);
-      fBone.parent.getWorldQuaternion(_qParentWorld);
-      _qParentInv.copy(_qParentWorld).invert();
-      _qTargetLocal.copy(_qParentInv).multiply(_qDesiredWorld);
-      fBone.quaternion.slerp(_qTargetLocal, alpha);
-      fBone.updateMatrixWorld(true);
-    }
-  }
 }
 
 /**
@@ -481,22 +465,6 @@ export function rotateDirectBone(glb, bone, restW, rx, ry, rz, alpha) {
   _qTargetLocal.copy(_qParentInv).multiply(_qDesiredWorld);
   bone.quaternion.slerp(_qTargetLocal, alpha);
   bone.updateMatrixWorld(true);
-
-  // Sync any sibling twist/helper bones (e.g. Bip001 UpArmTwist / ForeTwist / ThighTwist / CalfTwist) in lockstep!
-  const followers = glb.rigFollowers?.[key];
-  if (followers && followers.length > 0) {
-    for (const fBone of followers) {
-      const fRestW = glb.followerRestQuats?.get(fBone);
-      if (!fRestW || !fBone.parent) continue;
-      _qDesiredWorld.copy(wrapperW).multiply(_qDelta).multiply(fRestW);
-      fBone.parent.updateMatrixWorld(true);
-      fBone.parent.getWorldQuaternion(_qParentWorld);
-      _qParentInv.copy(_qParentWorld).invert();
-      _qTargetLocal.copy(_qParentInv).multiply(_qDesiredWorld);
-      fBone.quaternion.slerp(_qTargetLocal, alpha);
-      fBone.updateMatrixWorld(true);
-    }
-  }
 }
 
 /**
