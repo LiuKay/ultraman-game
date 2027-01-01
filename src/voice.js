@@ -59,8 +59,8 @@ export const VOICE_CLIPS = {
     text: '别灰心，举起双手再来挑战一次吧！',
   },
   rest_reminder: {
-    file: 'audio/voice/13_rest_reminder.mp3',
-    text: '小勇士太棒啦！戴拿的能量已经用完，要回光之国充能休息咯。你也休息一下眼睛，喝口水，我们下次再一起守护地球吧！',
+    file: 'audio/voice/13_rest_reminder_v2.mp3',
+    text: '小勇士太棒啦！戴拿的能量已经用完，要回光之国充能休息哦。你也休息一下眼睛，喝口水，我们下次再一起守护地球吧！',
     originOnly: true,
   },
 };
