@@ -15,6 +15,9 @@ try {
 }
 
 const game = new UltramanGame(APP_VERSION);
+if (typeof location !== 'undefined' && (location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
+  window.__ultramanGame = game;
+}
 
 if ('serviceWorker' in navigator && window.isSecureContext) {
   let lastUpdateCheck = 0;

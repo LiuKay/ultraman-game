@@ -101,6 +101,35 @@ const SCORES = {
     ], 2),
   },
 
+  // 1B. Hero Entrance Fanfare: Soaring brass tokusatsu arrival theme right after transformation!
+  // Progression: F - G - Am/F - G/C (4 bars = 64 steps, 138 BPM)
+  hero_entrance: {
+    bpm: 138,
+    volume: 0.30,
+    steps: 64,
+    maxLoops: Infinity,
+    bright: true,
+    harmonySemi: -5,
+    drums: 'rock',
+    lead: buildNoteTrack(64, [
+      // Bar 1 (F): heroic brass rising triad!
+      [0, N.C5, 2], [2, N.F5, 2], [4, N.A5, 4, true], [8, N.G5, 2], [10, N.F5, 2], [12, N.A5, 4, true],
+      // Bar 2 (G): soaring summit!
+      [16, N.G5, 2], [18, N.B5, 2], [20, N.D6, 4, true], [24, N.C6, 2], [26, N.B5, 2], [28, N.G5, 4],
+      // Bar 3 (Am -> F): proud heroic stance
+      [32, N.A5, 4, true], [36, N.G5, 2], [38, N.E5, 2], [40, N.F5, 4, true], [44, N.A5, 4, true],
+      // Bar 4 (G -> C): glorious arrival climax!
+      [48, N.G5, 2], [50, N.B5, 2], [52, N.C6, 8, true], [60, N.G5, 4],
+    ]),
+    bass: buildOctaveBass([N.F2, N.G2, N.A2, N.C3], false),
+    arp: buildChordArp([
+      [N.F4, N.A4, N.C5],
+      [N.G4, N.B4, N.D5],
+      [N.A4, N.C5, N.E5],
+      [N.C5, N.E5, N.G5],
+    ], 2),
+  },
+
   // 2. Normal Battle: Bright 8-bar Heisei Ultraman heroic theme in C major / A minor (128 steps, 142 BPM)
   // Progression: F - G - Em - Am | F - G - C - G
   battle: {

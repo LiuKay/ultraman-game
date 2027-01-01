@@ -10,6 +10,7 @@ export class VFXManager {
     this.punchWaves = [];
     this.healRings = [];
     this.boulders = [];
+    this.oscillatoryWaves = [];
 
     // Shared geometries & materials
     this.sparkGeo = new THREE.BoxGeometry(0.24, 0.24, 0.24);
@@ -55,6 +56,7 @@ export class VFXManager {
     };
 
     this._buildBeamClashRig();
+    this._buildEyeLaserRig();
   }
 
   setHeroTheme(heroConfig) {
@@ -178,6 +180,140 @@ export class VFXManager {
     this.scene.add(this.clashGroup);
   }
 
+  // Dedicated Five King Left-Hand Giant Gan-Q Eye Laser Beam (crackling violet-cyan beam + spinning hypnosis rings!)
+  _buildEyeLaserRig() {
+    this.eyeLaserGroup = new THREE.Group();
+    this.eyeLaserGroup.visible = false;
+
+    const coreGeo = new THREE.CylinderGeometry(0.18, 0.24, 1, 14, 1, true);
+    coreGeo.rotateX(Math.PI / 2);
+    coreGeo.translate(0, 0, 0.5);
+
+    this.eyeLaserCore = new THREE.Mesh(
+      coreGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xe2ffff,
+        transparent: true,
+        opacity: 0.98,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.eyeLaserGroup.add(this.eyeLaserCore);
+
+    const sheathGeo = new THREE.CylinderGeometry(0.56, 0.44, 1, 16, 1, true);
+    sheathGeo.rotateX(Math.PI / 2);
+    sheathGeo.translate(0, 0, 0.5);
+    this.eyeLaserSheath = new THREE.Mesh(
+      sheathGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xb538ff,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.eyeLaserGroup.add(this.eyeLaserSheath);
+
+    const auraGeo = new THREE.CylinderGeometry(0.95, 0.74, 1, 16, 1, true);
+    auraGeo.rotateX(Math.PI / 2);
+    auraGeo.translate(0, 0, 0.5);
+    this.eyeLaserAura = new THREE.Mesh(
+      auraGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xff2ec4,
+        transparent: true,
+        opacity: 0.36,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.eyeLaserGroup.add(this.eyeLaserAura);
+
+    this.eyeLaserMuzzle = new THREE.Mesh(
+      this.sphereGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0x70f8ff,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.eyeLaserGroup.add(this.eyeLaserMuzzle);
+
+    this.eyeLaserImpact = new THREE.Mesh(
+      this.sphereGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xd866ff,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.eyeLaserGroup.add(this.eyeLaserImpact);
+
+    this.eyeLaserRings = [];
+    const eRingGeo = new THREE.TorusGeometry(0.82, 0.09, 8, 26);
+    for (let i = 0; i < 5; i++) {
+      const ring = new THREE.Mesh(
+        eRingGeo,
+        new THREE.MeshBasicMaterial({
+          color: i % 2 === 0 ? 0x56f0ff : 0xe056ff,
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      this.eyeLaserGroup.add(ring);
+      this.eyeLaserRings.push(ring);
+    }
+
+    this.eyeLaserLight = new THREE.PointLight(0xc04dff, 0, 28);
+    this.eyeLaserGroup.add(this.eyeLaserLight);
+    this.scene.add(this.eyeLaserGroup);
+  }
+
+  updateEyeLaser(active, origin, targetPos, time) {
+    if (!this.eyeLaserGroup) return;
+    this.eyeLaserGroup.visible = Boolean(active);
+    if (!active) {
+      this.eyeLaserLight.intensity = 0;
+      return;
+    }
+    const len = Math.max(0.8, origin.distanceTo(targetPos));
+    this.eyeLaserGroup.position.copy(origin);
+    this.eyeLaserGroup.lookAt(targetPos);
+
+    const pulse = 1 + Math.sin(time * 62) * 0.16;
+    this.eyeLaserCore.scale.set(pulse, pulse, len);
+    this.eyeLaserSheath.scale.set(1.06 + Math.cos(time * 46) * 0.18, 1.06 + Math.cos(time * 46) * 0.18, len);
+    this.eyeLaserAura.scale.set(1.22, 1.22, len);
+
+    this.eyeLaserMuzzle.scale.setScalar(0.95 + Math.sin(time * 40) * 0.22);
+    this.eyeLaserImpact.position.set(0, 0, len);
+    this.eyeLaserImpact.scale.setScalar(1.15 + Math.cos(time * 48) * 0.26);
+
+    this.eyeLaserLight.position.set(0, 0, len * 0.5);
+    this.eyeLaserLight.intensity = 8.5;
+
+    const count = this.eyeLaserRings.length;
+    for (let i = 0; i < count; i++) {
+      const t = (time * 3.8 + i / count) % 1;
+      const ring = this.eyeLaserRings[i];
+      ring.position.set(0, 0, t * len);
+      const s = 0.72 + Math.sin(t * Math.PI) * 0.65;
+      ring.scale.setScalar(s);
+      ring.rotation.z = -time * 11 + i;
+      ring.material.opacity = (1 - Math.abs(t - 0.5) * 1.35) * 0.92;
+    }
+  }
+
   updateBeamClash(active, kaijuMouthPos, clashPoint, time) {
     this.clashGroup.visible = active;
     if (!active) return;
@@ -205,6 +341,7 @@ export class VFXManager {
     for (const pw of this.punchWaves) this.scene.remove(pw.group);
     for (const hr of this.healRings) this.scene.remove(hr.mesh);
     for (const b of this.boulders) this.scene.remove(b.group);
+    for (const ow of this.oscillatoryWaves) this.scene.remove(ow.group);
     this.particles.length = 0;
     this.shockwaves.length = 0;
     this.fireballs.length = 0;
@@ -212,7 +349,12 @@ export class VFXManager {
     this.punchWaves.length = 0;
     this.healRings.length = 0;
     this.boulders.length = 0;
+    this.oscillatoryWaves.length = 0;
     this.clashGroup.visible = false;
+    if (this.eyeLaserGroup) {
+      this.eyeLaserGroup.visible = false;
+      this.eyeLaserLight.intensity = 0;
+    }
   }
 
   spawnSparks(origin, colorHex, count = 14, speed = 16) {
@@ -364,6 +506,61 @@ export class VFXManager {
       hp: 1, // Single energetic punch wave shatters it in spectacular style!
       life: 4.5,
       radius: 2.1,
+    });
+  }
+
+  // Gomora Signature Skill: Giant Golden-Orange Super Oscillatory Wave Rings fired from nasal horn!
+  spawnOscillatoryWave(origin, targetPos, speed = 10.6) {
+    const group = new THREE.Group();
+    group.position.copy(origin);
+    group.lookAt(targetPos);
+
+    const outerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.75, 0.24, 10, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0xff8c1a,
+        transparent: true,
+        opacity: 0.94,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const innerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.12, 0.16, 8, 28),
+      new THREE.MeshBasicMaterial({
+        color: 0xfff3a8,
+        transparent: true,
+        opacity: 0.98,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const core = new THREE.Mesh(
+      this.sphereGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xffe466,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    core.scale.setScalar(0.55);
+    const reticle = new THREE.Mesh(new THREE.RingGeometry(2.15, 2.45, 28), this.reticleMat);
+    const light = new THREE.PointLight(0xffa424, 4.5, 16);
+    group.add(outerRing, innerRing, core, reticle, light);
+
+    const dir = new THREE.Vector3().subVectors(targetPos, origin).normalize();
+    this.scene.add(group);
+    this.oscillatoryWaves.push({
+      group,
+      outerRing,
+      innerRing,
+      reticle,
+      vel: dir.multiplyScalar(speed),
+      life: 4.5,
+      radius: 2.25,
+      trailAccum: 0,
     });
   }
 
@@ -521,7 +718,7 @@ export class VFXManager {
   }
 
   update(dt, ultraman, callbacks = {}) {
-    const { onPlayerHitByHazard, onShockwaveDodged, onFireballSmashed } = callbacks;
+    const { onPlayerHitByHazard, onShockwaveDodged, onFireballSmashed, onOscillatorySmashed } = callbacks;
 
     // Update particles
     for (let i = this.particles.length - 1; i >= 0; i--) {
@@ -660,6 +857,42 @@ export class VFXManager {
       }
     }
 
+    // Update Gomora Super Oscillatory Wave Rings
+    for (let i = this.oscillatoryWaves.length - 1; i >= 0; i--) {
+      const ow = this.oscillatoryWaves[i];
+      ow.life -= dt;
+      ow.group.position.addScaledVector(ow.vel, dt);
+      ow.outerRing.rotation.z += dt * 7.5;
+      ow.innerRing.rotation.z -= dt * 11;
+      ow.reticle.rotation.z += dt * 4.2;
+      ow.trailAccum += dt;
+      if (ow.trailAccum > 0.045) {
+        ow.trailAccum = 0;
+        this.spawnSparks(ow.group.position, 0xffc83d, 2, 5.0);
+      }
+
+      if (ow.life <= 0 || ow.group.position.y < 0.7) {
+        this.spawnExplosion(ow.group.position, 2.8, 0xffa024);
+        this.scene.remove(ow.group);
+        this.oscillatoryWaves.splice(i, 1);
+        continue;
+      }
+
+      if (ultraman) {
+        const ultraCenter = new THREE.Vector3(
+          ultraman.position.x,
+          ultraman.position.y + 4.0,
+          ultraman.position.z
+        );
+        if (ow.group.position.distanceTo(ultraCenter) < ow.radius + 1.35) {
+          this.spawnExplosion(ow.group.position, 3.2, 0xff981a);
+          if (onPlayerHitByHazard) onPlayerHitByHazard(42, null, 'oscillatory');
+          this.scene.remove(ow.group);
+          this.oscillatoryWaves.splice(i, 1);
+        }
+      }
+    }
+
     // Update Ultraman's flying Energy Punch Waves (smashes boulders & fireballs AND hits Kaiju!)
     for (let i = this.punchWaves.length - 1; i >= 0; i--) {
       const pw = this.punchWaves[i];
@@ -690,6 +923,27 @@ export class VFXManager {
         }
       }
       if (smashedBoulder) {
+        this.scene.remove(pw.group);
+        this.punchWaves.splice(i, 1);
+        continue;
+      }
+
+      // Smash Gomora Super Oscillatory Wave rings mid-air!
+      let smashedOscillatory = false;
+      for (let j = this.oscillatoryWaves.length - 1; j >= 0; j--) {
+        const ow = this.oscillatoryWaves[j];
+        if (pw.group.position.distanceTo(ow.group.position) < ow.radius + 2.4) {
+          const hitPos = ow.group.position.clone();
+          this.spawnExplosion(hitPos, 4.4, 0xffe466);
+          this.spawnSparks(hitPos, 0x38f2ff, 22, 22);
+          this.scene.remove(ow.group);
+          this.oscillatoryWaves.splice(j, 1);
+          if (onOscillatorySmashed) onOscillatorySmashed(hitPos);
+          smashedOscillatory = true;
+          break;
+        }
+      }
+      if (smashedOscillatory) {
         this.scene.remove(pw.group);
         this.punchWaves.splice(i, 1);
         continue;
@@ -757,6 +1011,19 @@ export class VFXManager {
         this.spawnExplosion(b.group.position, 3.8, 0x38e8ff);
         this.scene.remove(b.group);
         this.boulders.splice(i, 1);
+        destroyed++;
+      }
+    }
+
+    for (let i = this.oscillatoryWaves.length - 1; i >= 0; i--) {
+      const ow = this.oscillatoryWaves[i];
+      const toO = new THREE.Vector3().subVectors(ow.group.position, beamOrigin);
+      const proj = THREE.MathUtils.clamp(toO.dot(beamDir), 0, beamLength);
+      closest.copy(beamOrigin).addScaledVector(beamDir, proj);
+      if (closest.distanceTo(ow.group.position) < ow.radius + 1.7) {
+        this.spawnExplosion(ow.group.position, 4.0, 0xffe466);
+        this.scene.remove(ow.group);
+        this.oscillatoryWaves.splice(i, 1);
         destroyed++;
       }
     }

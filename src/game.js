@@ -142,10 +142,19 @@ export class UltramanGame {
     this._menuCamLookY = 4.15;
     this._buildMenuShowcase();
 
-    // Game State: menu -> transform -> kaiju_intro -> playing -> victory / defeat
+    // Game State: menu -> transform -> hero_entrance -> kaiju_intro -> playing -> victory / defeat
     this.elapsedTime = 0;
     this.matchTime = 0;
     this.introTimer = 0;
+    this.heroEntranceTimer = 0;
+    this._heroEntranceVoiceDone = false;
+    this._heroEntrancePauseLeft = 0;
+    this._kaijuIntroVoiceDone = false;
+    this._kaijuIntroPauseLeft = 0;
+    this._lastBeamShoutAt = 0;
+    this._eyeLaserBlockRewarded = false;
+    this._eyeLaserDmgAccum = 0;
+    this.skillsLeftInWave = 0;
     this.clock = new THREE.Clock();
 
     // Fixed High-Angle Camera behind & above Ultraman's head (adapts automatically to iPad/phone portrait!)
@@ -211,6 +220,8 @@ export class UltramanGame {
     this._syncRosterTexts();
     this._syncRestGuardUI();
     this._syncBgmButtonUI();
+    this.voice.prefetchHeroClips(this.heroConfig.id);
+    this.voice.prefetchKaijuClips(this.kaijuConfig.id);
     this._enterMenuShowcase('hero', { resetEntities: false, flash: true });
     const initialHeroId = this.heroConfig.id;
     if (!this.ultraman.customGLB) {
@@ -238,7 +249,9 @@ export class UltramanGame {
       endOverlay: document.getElementById('end-overlay'),
       screenFlash: document.getElementById('screen-flash'),
       transformBanner: document.getElementById('transform-banner'),
+      transformEyebrow: document.querySelector('#transform-banner .transform-eyebrow'),
       transformTitle: document.getElementById('transform-title'),
+      transformTrack: document.querySelector('#transform-banner .transform-track'),
       transformFill: document.getElementById('transform-fill'),
       btnSkipTransform: document.getElementById('btn-skip-transform'),
       kaijuDossier: document.getElementById('kaiju-dossier'),
@@ -414,6 +427,9 @@ export class UltramanGame {
   _computeDesiredBgmMode() {
     if (document.hidden || this._restOverlayOpen || this.photoStudioMode !== 'idle') {
       return 'off';
+    }
+    if (this.mode === 'hero_entrance') {
+      return 'hero_entrance';
     }
     if (this.mode === 'transform' || this.mode === 'kaiju_intro') {
       return 'intro';
@@ -834,6 +850,15 @@ export class UltramanGame {
     if (this.ui.restHeroImg && h.photoPoses?.[2]?.image) {
       this.ui.restHeroImg.src = new URL(h.photoPoses[2].image, document.baseURI).href;
       this.ui.restHeroImg.alt = `${h.cnName}点赞`;
+    }
+    if (this.ui.endRestNotice) {
+      this.ui.endRestNotice.textContent = `🔋 ${h.cnName}的彩色计时器开始闪烁啦！拍完合影就陪奥特曼回光之国充能休息吧～`;
+    }
+    if (this.ui.restTitle) {
+      this.ui.restTitle.textContent = `${h.cnName}要去光之国充能啦！`;
+    }
+    if (this.ui.restDesc) {
+      this.ui.restDesc.textContent = `小勇士太棒啦！${h.cnName}的能量已经用完，要回光之国充能休息哦。你也休息一下眼睛、喝口水，我们下次再一起守护地球吧！`;
     }
     this._syncMenuPreviewUI();
   }
@@ -1265,6 +1290,7 @@ export class UltramanGame {
     this.photoPoseIndex = 0;
     saveRosterSelection(this.heroConfig.id, this.kaijuConfig.id);
     this.vfx.setHeroTheme(next);
+    this.voice.prefetchHeroClips(next.id);
     this._syncRosterTexts();
     this._setMenuPreviewTarget('hero', { flash: true });
 
@@ -1317,6 +1343,7 @@ export class UltramanGame {
     this.kaijuConfig = next;
     saveRosterSelection(this.heroConfig.id, this.kaijuConfig.id);
     this.vfx.setKaijuTheme(next);
+    this.voice.prefetchKaijuClips(next.id);
     this._syncRosterTexts();
     this._setMenuPreviewTarget('kaiju', { flash: true });
 
@@ -1424,7 +1451,7 @@ export class UltramanGame {
         this.ui.preloadBarFill.style.width = `${Math.round(st.progress * 100)}%`;
       } else if (st.done) {
         this.ui.preloadBarFill.style.width = '100%';
-        this.voice.prefetchRemaining();
+        this.voice.prefetchForMatch(this.heroConfig.id, this.kaijuConfig.id);
         setTimeout(() => {
           this.ui.preloadBarWrap.classList.add('hidden');
         }, 700);
@@ -1772,6 +1799,10 @@ export class UltramanGame {
     this.clashActive = false;
     this.clashProgress = 0.35;
     this.lastCheerCombo = 0;
+    this._lastBeamShoutAt = 0;
+    this._eyeLaserBlockRewarded = false;
+    this._eyeLaserDmgAccum = 0;
+    this.skillsLeftInWave = 0;
     this._cancelPhotoCountdown();
     this.photoStudioMode = 'idle';
     this.poseTracker.setPaused(false);
@@ -1805,7 +1836,7 @@ export class UltramanGame {
     }
     this._clearVictoryBgmTimer();
     this._victoryBgmReady = false;
-    this.voice.prefetchRemaining();
+    this.voice.prefetchForMatch(this.heroConfig.id, this.kaijuConfig.id);
     this._rosterStatusUntil = 0;
     this._resetEntities();
     this.ui.rematchBanner?.classList.add('hidden');
@@ -1818,13 +1849,18 @@ export class UltramanGame {
     this.ultraman.isTransforming = true;
     this.ultraman.transformProgress = 0;
     this.kaiju.group.visible = false;
-    this.ui.transformBanner.classList.remove('hidden');
+    this.ui.transformBanner.classList.remove('hidden', 'hero-entrance-banner');
+    this.ui.transformTrack?.classList.remove('hidden');
+    this.ui.btnSkipTransform?.classList.remove('hidden');
+    if (this.ui.transformEyebrow) {
+      this.ui.transformEyebrow.textContent = 'FLASH TRANSFORMATION · 闪光变身';
+    }
     this.ui.transformFill.style.width = '0%';
     this.ui.transformTitle.textContent = this.motionEnabled
       ? `✨ 高举一只手，变身${this.heroConfig.cnName}！`
       : `✨ 点击下方或按 Space，变身${this.heroConfig.cnName}！`;
 
-    this.voice.play('transform_prompt', true);
+    this.voice.playHero('transform_prompt', this.heroConfig.id, true);
   }
 
   _triggerScreenFlash() {
@@ -1836,33 +1872,99 @@ export class UltramanGame {
     });
   }
 
-  // Step 2 of Arcade Flow: Golden Flash Landing + Kaiju Dossier Entrance!
+  // Step 2A of Arcade Flow: Golden Flash Landing + Hero Entrance Fanfare & Breathing Pause!
   _completeTransformation() {
+    if (this.mode !== 'transform') return;
     this.ultraman.isTransforming = false;
     this.ultraman.transformGroup.visible = false;
-    this.ui.transformBanner.classList.add('hidden');
 
     this._triggerScreenFlash();
     this.sound.playTransformFlash();
-    this.voice.play('transform_done', true);
 
-    this.ultraman.position.y = 4.5;
-    this.ultraman.velocity.y = -8;
+    const heroGlow = this.heroConfig?.beamColors?.sheath ?? 0xffe46b;
+    this.ultraman.position.set(0, 4.6, 7.6);
+    this.ultraman.velocity.set(0, -8.5, 0);
     this.ultraman.onGround = false;
-    this.vfx.spawnShockwave(this.ultraman.position, 16, 28, 0xffe46b, false);
-    this.vfx.spawnSparks(this.ultraman.position.clone().add(new THREE.Vector3(0, 4, 0)), 0xffe46b, 26, 20);
-    this.shakeAmount = 0.7;
+    // Face front-heroic toward the sweeping entrance camera while Kaiju stays off-stage!
+    this.ultraman.facingYaw = 0.22;
+    this.ultraman.group.rotation.y = 0.22;
+    this.kaiju.group.visible = false;
+    this.vfx.spawnShockwave(this.ultraman.position, 18, 28, heroGlow, false);
+    this.vfx.spawnSparks(this.ultraman.position.clone().add(new THREE.Vector3(0, 3.8, 0)), 0xffe46b, 28, 20);
+    this.shakeAmount = 0.72;
+
+    // Show proud Hero Entrance Callout Banner while soaring entrance fanfare plays!
+    this.ui.transformBanner.classList.remove('hidden');
+    this.ui.transformBanner.classList.add('hero-entrance-banner');
+    this.ui.transformTrack?.classList.add('hidden');
+    this.ui.btnSkipTransform?.classList.add('hidden');
+    if (this.ui.transformEyebrow) {
+      this.ui.transformEyebrow.textContent = this.heroConfig.typeTag;
+    }
+    if (this.ui.transformTitle) {
+      this.ui.transformTitle.textContent = `✨ ${this.heroConfig.cnName} · 闪耀登场！`;
+    }
+
+    this.mode = 'hero_entrance';
+    this.heroEntranceTimer = 7.6; // Generous cap covering longest hero intro (~4.8s) + 2.15s fanfare pause
+    this._heroEntranceVoiceDone = false;
+    this._heroEntrancePauseLeft = 2.15; // Dedicated heroic BGM showcase pause AFTER hero voice ends!
+    this._syncBGMMode();
+
+    this.voice.playHero('transform_done', this.heroConfig.id, true, {
+      onEnded: () => {
+        if (this.mode === 'hero_entrance') {
+          this._heroEntranceVoiceDone = true;
+        }
+      },
+    });
+  }
+
+  // Step 2B of Arcade Flow: Dramatic Kaiju Entrance & Dossier Reveal (after Hero Entrance pause!)
+  _beginKaijuIntro() {
+    if (this.mode !== 'hero_entrance') return;
+    this.ui.transformBanner.classList.add('hidden');
+    this.ui.transformBanner.classList.remove('hero-entrance-banner');
+
+    this.ultraman.position.set(0, 0, 7.6);
+    this.ultraman.velocity.set(0, 0, 0);
+    this.ultraman.onGround = true;
+    this.ultraman.facingYaw = Math.PI;
+    this.ultraman.group.rotation.y = Math.PI;
 
     this.mode = 'kaiju_intro';
-    this.introTimer = 2.6;
+    this.introTimer = 6.2; // Generous cap so full 4.5s Kaiju warning always completes cleanly before Wave 1
+    this._kaijuIntroVoiceDone = false;
+    this._kaijuIntroPauseLeft = 0.75;
+    this._syncBGMMode();
+
     this.kaiju.group.visible = true;
+    const kaijuRingColor = this.kaijuConfig?.ringColor ?? 0xff5a14;
+    this.vfx.spawnShockwave(this.kaiju.position, 20, 24, kaijuRingColor, false);
+    this.vfx.spawnSparks(this.kaiju.getCenterWorld(), kaijuRingColor, 24, 18);
+    this.shakeAmount = 0.58;
     this.ui.kaijuDossier.classList.remove('hidden');
-    setTimeout(() => {
-      if (this.mode === 'kaiju_intro') {
-        this.sound.playKaijuRoar();
-        this.voice.play('kaiju_appear', true);
-      }
-    }, 900);
+
+    this.sound.playKaijuRoar();
+    this.voice.playKaiju('kaiju_appear', this.kaijuConfig.id, true, {
+      onEnded: () => {
+        if (this.mode === 'kaiju_intro') {
+          this._kaijuIntroVoiceDone = true;
+        }
+      },
+    });
+  }
+
+  _playHeroBeamShout() {
+    const now = performance.now();
+    if (now - this._lastBeamShoutAt < 3200) return;
+    this._lastBeamShoutAt = now;
+    this.voice.playHero('beam_fire', this.heroConfig.id, true);
+    this._spawnFloatingText(
+      this.ultraman.position.clone().add(new THREE.Vector3(0, 7.4, 0)),
+      `⚡ ${this.heroConfig.beamName}！`,
+      'crit'
+    );
   }
 
   _beginArcadeBattle() {
@@ -1902,13 +2004,18 @@ export class UltramanGame {
     this.clashActive = false;
     this.kaiju.setBeamClashPose(false);
     this.vfx.updateBeamClash(false, this.kaiju.getMouthWorld(), this.kaiju.getCenterWorld(), this.elapsedTime);
+    this.vfx.updateEyeLaser(false, this.kaiju.getEyeOriginWorld(), this.ultraman.position, this.elapsedTime);
 
+    const hasSignatureSkill =
+      this.kaijuConfig?.id === 'five_king' || this.kaijuConfig?.id === 'gomora_3d';
     let next = forcedType;
     if (!next) {
       if (this.stars >= this.maxStars) {
         next = 'beam_clash';
       } else {
-        const cycle = ['barrage', 'throw', 'jump'];
+        const cycle = hasSignatureSkill
+          ? ['barrage', 'kaiju_skill', 'jump', 'throw']
+          : ['barrage', 'throw', 'jump'];
         next = cycle[this.waveIndex % cycle.length];
         this.waveIndex += 1;
       }
@@ -1927,6 +2034,26 @@ export class UltramanGame {
       this.ui.waveSub.textContent = '弯刀手刀连打 · 有能量随时可发激光！';
       this.ui.waveTitle.textContent = '双手交替挥出手刀弯刀波，或摆十字发激光！';
       this.voice.play('wave_barrage', true);
+    } else if (next === 'kaiju_skill') {
+      this.poseTracker.setBarrageMode(true);
+      this.ui.wavePrompt.classList.add('wave-skill');
+      if (this.kaijuConfig?.id === 'five_king') {
+        this.waveTimer = 10.5;
+        this.waveSubTimer = 0.85;
+        this.skillsLeftInWave = 2;
+        this.ui.waveIcon.textContent = '👁️';
+        this.ui.waveSub.textContent = '五帝王专属绝招 · 左手眼Q巨眼激光！';
+        this.ui.waveTitle.textContent = '大眼睛要发激光啦！摆十字挡住，或挥手打断它！';
+        this.voice.play('skill_five_king_eye', true);
+      } else {
+        this.waveTimer = 9.5;
+        this.waveSubTimer = 0.75;
+        this.skillsLeftInWave = 1;
+        this.ui.waveIcon.textContent = '⚡';
+        this.ui.waveSub.textContent = '哥莫拉专属绝招 · 超振动波！';
+        this.ui.waveTitle.textContent = '哥莫拉头角发射超振动波！快挥手打碎光环！';
+        this.voice.play('skill_gomora_wave', true);
+      }
     } else if (next === 'throw') {
       this.waveTimer = 9.5;
       this.waveSubTimer = 0.6;
@@ -1975,9 +2102,30 @@ export class UltramanGame {
       this.waveSubTimer -= dt;
       if (this.waveSubTimer <= 0) {
         this.waveSubTimer = 4.2;
-        this.kaiju.commandFireballVolley(1);
+        const volleyCount = this.kaijuConfig?.id === 'vulcan_classic' ? 3 : 1;
+        this.kaiju.commandFireballVolley(volleyCount);
       }
       if (this.waveTimer <= 0) {
+        this._startNextWave();
+      }
+    } else if (this.waveType === 'kaiju_skill') {
+      this.waveSubTimer -= dt;
+      if (this.waveSubTimer <= 0 && this.skillsLeftInWave > 0 && this.kaiju.state === 'idle') {
+        this.skillsLeftInWave -= 1;
+        if (this.kaijuConfig?.id === 'five_king') {
+          this.waveSubTimer = 2.2;
+          this.sound.playKaijuRoar();
+          this.kaiju.commandEyeLaser();
+        } else {
+          this.waveSubTimer = 3.2;
+          this.sound.playKaijuRoar();
+          this.kaiju.commandOscillatoryWave(3);
+        }
+      }
+      const noActiveHazards =
+        this.kaiju.state === 'idle' &&
+        this.vfx.oscillatoryWaves.length === 0;
+      if (this.waveTimer <= 0 || (this.skillsLeftInWave === 0 && noActiveHazards && this.waveTimer < 3.5)) {
         this._startNextWave();
       }
     } else if (this.waveType === 'throw') {
@@ -2183,6 +2331,7 @@ export class UltramanGame {
       this.elapsedTime
     );
     this.vfx.updateBeamClash(false, this.kaiju.getMouthWorld(), this.kaiju.getCenterWorld(), this.elapsedTime);
+    this.vfx.updateEyeLaser(false, this.kaiju.getEyeOriginWorld(), this.ultraman.position, this.elapsedTime);
     this.ui.wavePrompt.classList.add('hidden');
     this.sound.stopBeam();
     this._clearVictoryBgmTimer();
@@ -2234,7 +2383,7 @@ export class UltramanGame {
       this.ui.endRestNotice?.classList.toggle('hidden', !restDue);
       if (this.ui.btnRestart) {
         this.ui.btnRestart.textContent = restDue
-          ? '🌙 陪戴拿回光之国充能休息'
+          ? `🌙 陪${this.heroConfig.shortName}回光之国充能休息`
           : '🦸 再来一盘 · 选奥特曼 (R)';
       }
       this.ui.handsfreeRestart.classList.toggle('hidden', !this.motionEnabled || restDue);
@@ -2785,6 +2934,7 @@ export class UltramanGame {
           u.isFiringBeam = true;
           u.isShielding = false;
           this.sound.startBeam();
+          this._playHeroBeamShout();
         }
       } else {
         u.isShielding = true;
@@ -2850,6 +3000,8 @@ export class UltramanGame {
         let targetPos = this.kaiju.getCenterWorld();
         if (this.vfx.boulders.length > 0) {
           targetPos = this.vfx.boulders[0].group.position.clone();
+        } else if (this.vfx.oscillatoryWaves.length > 0) {
+          targetPos = this.vfx.oscillatoryWaves[0].group.position.clone();
         }
 
         this.vfx.spawnSparks(fistOrigin, isBig ? 0x38f2ff : 0xffe266, 12, 14);
@@ -2862,15 +3014,26 @@ export class UltramanGame {
             if (this.mode !== 'playing' || this.kaiju.state === 'dead') return;
             this.vfx.spawnSparks(impactPos, isBig ? 0x38e8ff : 0xffdf7a, isBig ? 22 : 14, 18);
             this.shakeAmount = Math.max(this.shakeAmount, isBig ? 0.45 : 0.24);
-            this._spawnFloatingText(
-              impactPos,
-              isBig ? `-${dmg} 重击!` : `-${dmg}`,
-              isBig ? 'crit' : 'melee'
-            );
+
+            // Counter-interrupt Five King's Left-Hand Giant Eye Laser!
+            const interruptedEye = this.kaiju.interruptSkill();
+            if (interruptedEye) {
+              this.vfx.updateEyeLaser(false, this.kaiju.getEyeOriginWorld(), this.ultraman.position, this.elapsedTime);
+              this.sound.playExplosion(false);
+              this.vfx.spawnExplosion(this.kaiju.getEyeOriginWorld(), 4.2, 0xc04dff);
+              this._spawnFloatingText(impactPos, '💥 打断眼Q巨眼激光! +1星', 'crit');
+              this._addStarPoints(100, impactPos);
+            } else {
+              this._spawnFloatingText(
+                impactPos,
+                isBig ? `-${dmg} 重击!` : `-${dmg}`,
+                isBig ? 'crit' : 'melee'
+              );
+              this._addStarPoints(isBig ? 48 : 36, impactPos);
+            }
             this._registerHit();
-            this._addStarPoints(isBig ? 48 : 36, impactPos);
             const wasRegen = this.kaiju.state === 'regen';
-            const killed = this.kaiju.takeDamage(dmg, false);
+            const killed = this.kaiju.takeDamage(interruptedEye ? dmg + 85 : dmg, false);
             if (!wasRegen && this.kaiju.state === 'regen') {
               this._showAlert('✨ 怪兽能量再生 · 正在恢复体力！', 2.4);
               this.voice.play('kaiju_regen', true);
@@ -2975,8 +3138,9 @@ export class UltramanGame {
       onGroundSlam: (pos) => {
         this.sound.playExplosion(true);
         this.shakeAmount = Math.max(this.shakeAmount, 0.7);
-        this.vfx.spawnShockwave(pos, 24, 12.0, 0xff5a14, true);
-        this.vfx.spawnSparks(pos.clone().add(new THREE.Vector3(0, 0.8, 0)), 0xff9238, 20, 16);
+        const ringHex = this.kaijuConfig?.ringColor ?? 0xff5a14;
+        this.vfx.spawnShockwave(pos, 24, 12.0, ringHex, true);
+        this.vfx.spawnSparks(pos.clone().add(new THREE.Vector3(0, 0.8, 0)), ringHex, 20, 16);
       },
       onThrowBoulder: (launchPos) => {
         this.sound.playFireball();
@@ -2986,6 +3150,46 @@ export class UltramanGame {
       onShootFireball: (mouthPos, aimDir) => {
         this.sound.playFireball();
         this.vfx.spawnFireball(mouthPos, aimDir, 12.0);
+      },
+      onEyeLaserStart: (eyeOrigin) => {
+        this._eyeLaserBlockRewarded = false;
+        this._eyeLaserDmgAccum = 0.25;
+        this.sound.playFireball();
+        this.vfx.spawnSparks(eyeOrigin, 0xc04dff, 20, 16);
+        this.shakeAmount = Math.max(this.shakeAmount, 0.48);
+      },
+      onEyeLaserTick: (eyeOrigin, stepDt) => {
+        if (this.mode !== 'playing' || this.kaiju.state !== 'eye_laser') return;
+        const blocking = this.ultraman.isShielding || this.ultraman.isFiringBeam;
+        const targetPos = this.ultraman.position.clone().add(new THREE.Vector3(0, 4.2, blocking ? -2.0 : 0));
+        this.vfx.updateEyeLaser(true, eyeOrigin, targetPos, this.elapsedTime);
+        this.shakeAmount = Math.max(this.shakeAmount, blocking ? 0.34 : 0.24);
+        if (Math.random() < stepDt * 18) {
+          this.vfx.spawnSparks(targetPos, blocking ? 0x56f0ff : 0xd856ff, 4, 14);
+        }
+        if (blocking) {
+          if (!this._eyeLaserBlockRewarded) {
+            this._eyeLaserBlockRewarded = true;
+            this.sound.playShieldBlock();
+            this._spawnFloatingText(targetPos, '🛡️ 完美挡住眼Q激光! +1星', 'shield');
+            this._addStarPoints(100, targetPos);
+          }
+        } else {
+          this._eyeLaserDmgAccum += stepDt;
+          if (this._eyeLaserDmgAccum >= 0.72) {
+            this._eyeLaserDmgAccum = 0;
+            this._handlePlayerHit(28);
+          }
+        }
+      },
+      onEyeLaserEnd: () => {
+        this.vfx.updateEyeLaser(false, this.kaiju.getEyeOriginWorld(), this.ultraman.position, this.elapsedTime);
+      },
+      onShootOscillatory: (hornOrigin) => {
+        this.sound.playFireball();
+        this.vfx.spawnSparks(hornOrigin, 0xffe048, 16, 15);
+        const ultraTarget = this.ultraman.position.clone().add(new THREE.Vector3(0, 4.2, 0));
+        this.vfx.spawnOscillatoryWave(hornOrigin, ultraTarget, 10.6);
       },
       onRegenPulse: (pos, isSurge) => {
         this.vfx.spawnHealRing(pos, isSurge);
@@ -3009,6 +3213,10 @@ export class UltramanGame {
       },
     });
 
+    if (this.kaiju.state !== 'eye_laser') {
+      this.vfx.updateEyeLaser(false, this.kaiju.getEyeOriginWorld(), this.ultraman.position, this.elapsedTime);
+    }
+
     this.kaiju.position.x = 0;
     this.kaiju.position.z = -7.8;
 
@@ -3030,6 +3238,17 @@ export class UltramanGame {
       const a = Math.PI + Math.sin(this.elapsedTime * 0.9) * 0.35;
       this.camera.position.set(Math.sin(a) * 9.5, 5.2, 7.6 + Math.cos(a) * 9.5);
       this.camera.lookAt(0, 4.4, 7.6);
+      return;
+    }
+
+    if (this.mode === 'hero_entrance') {
+      // Sweeping heroic front-angle close-up admiring the newly transformed Ultraman!
+      const a = 0.25 + Math.sin(this.elapsedTime * 0.85) * 0.38;
+      const desired = new THREE.Vector3(Math.sin(a) * 10.6, 5.0, 7.6 + Math.cos(a) * 10.6);
+      this.camPos.lerp(desired, Math.min(1, dt * 5));
+      this.camLook.lerp(new THREE.Vector3(0, 4.2, 7.6), Math.min(1, dt * 6));
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camLook);
       return;
     }
 
@@ -3169,7 +3388,12 @@ export class UltramanGame {
 
     const dt = Math.min(this.clock.getDelta(), 0.05);
     this.elapsedTime += dt;
-    if (this.mode === 'transform' || this.mode === 'kaiju_intro' || this.mode === 'playing') {
+    if (
+      this.mode === 'transform' ||
+      this.mode === 'hero_entrance' ||
+      this.mode === 'kaiju_intro' ||
+      this.mode === 'playing'
+    ) {
       this.restGuard.playSec += dt;
       this._restSaveAccum += dt;
       if (this._restSaveAccum >= 5) {
@@ -3193,8 +3417,11 @@ export class UltramanGame {
       }
       this.ultraman.animate(this.elapsedTime, dt, 0);
       this._syncHUD(poseState);
-    } else if (this.mode === 'kaiju_intro') {
-      this.introTimer -= dt;
+    } else if (this.mode === 'hero_entrance') {
+      this.heroEntranceTimer -= dt;
+      if (this._heroEntranceVoiceDone) {
+        this._heroEntrancePauseLeft -= dt;
+      }
       if (!this.ultraman.onGround) {
         this.ultraman.velocity.y -= 32 * dt;
         this.ultraman.position.y += this.ultraman.velocity.y * dt;
@@ -3204,11 +3431,23 @@ export class UltramanGame {
           this.ultraman.onGround = true;
         }
       }
+      this.ultraman.motionPose = null;
+      this.ultraman.animate(this.elapsedTime, dt, 0);
+      this.vfx.update(dt, null, {});
+      this._syncHUD(poseState);
+      if ((this._heroEntranceVoiceDone && this._heroEntrancePauseLeft <= 0) || this.heroEntranceTimer <= 0) {
+        this._beginKaijuIntro();
+      }
+    } else if (this.mode === 'kaiju_intro') {
+      this.introTimer -= dt;
+      if (this._kaijuIntroVoiceDone) {
+        this._kaijuIntroPauseLeft -= dt;
+      }
       this.ultraman.animate(this.elapsedTime, dt, 0);
       this.kaiju.updateMenuIdle(this.elapsedTime, dt);
       this.vfx.update(dt, null, {});
       this._syncHUD(poseState);
-      if (this.introTimer <= 0) {
+      if ((this._kaijuIntroVoiceDone && this._kaijuIntroPauseLeft <= 0) || this.introTimer <= 0) {
         this._beginArcadeBattle();
       }
     } else if (this.mode === 'playing') {
@@ -3235,6 +3474,14 @@ export class UltramanGame {
               this.sound.playExplosion(false);
               this._spawnFloatingText(fbPos, '💥 击碎火球!', 'melee');
               this._addStarPoints(55, fbPos);
+            },
+            onOscillatorySmashed: (oscPos) => {
+              this.stats.bouldersSmashed += 1;
+              this.sound.playExplosion(false);
+              this.shakeAmount = Math.max(this.shakeAmount, 0.55);
+              this._spawnFloatingText(oscPos, '⚡ 击碎超振动波! +1星', 'crit');
+              this._registerHit();
+              this._addStarPoints(100, oscPos);
             },
           });
         }

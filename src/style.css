@@ -185,6 +185,20 @@ body {
   backdrop-filter: blur(10px);
 }
 
+.transform-banner.hero-entrance-banner {
+  bottom: 74px;
+  border-color: rgba(56, 232, 255, 0.92);
+  background: linear-gradient(135deg, rgba(10, 26, 56, 0.9), rgba(22, 18, 48, 0.9));
+  box-shadow: 0 16px 46px rgba(0, 0, 0, 0.58), 0 0 38px rgba(56, 232, 255, 0.48);
+  padding: 14px 24px;
+}
+
+.transform-banner.hero-entrance-banner .transform-title {
+  margin-bottom: 0;
+  font-size: 24px;
+  text-shadow: 0 0 18px rgba(56, 232, 255, 0.72);
+}
+
 .transform-eyebrow {
   font-size: 11px;
   letter-spacing: 0.2em;
@@ -363,6 +377,12 @@ body {
 .wave-prompt.wave-throw {
   border-color: #ff9a38;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5), 0 0 26px rgba(255, 138, 36, 0.42);
+}
+
+.wave-prompt.wave-skill {
+  border-color: #d058ff;
+  background: linear-gradient(135deg, rgba(32, 12, 54, 0.92), rgba(14, 18, 42, 0.92));
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55), 0 0 30px rgba(192, 77, 255, 0.55);
 }
 
 .wave-prompt.wave-jump {

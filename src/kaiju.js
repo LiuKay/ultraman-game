@@ -24,6 +24,8 @@ export class Kaiju {
     this.hitApplied = false;
     this.fireballsRemaining = 0;
     this.fireballInterval = 0;
+    this.oscillatoryRemaining = 0;
+    this.oscillatoryInterval = 0;
     this.hurtFlashTimer = 0;
     this.whiteFlashTimer = 0; // Crisp arcade hit-flash silhouette!
     this.beamHitAccum = 0;
@@ -230,6 +232,60 @@ export class Kaiju {
     this.heldBoulder.position.set(0, 9.6, 1.55);
     this.heldBoulder.visible = false;
     this.group.add(this.heldBoulder);
+
+    // Dynamic 3D skill charging orb & spinning iris rings (mounted in scene so they track
+    // Five King's giant left-hand Gan-Q eyeball or Gomora's glowing nasal horn accurately!)
+    this.skillChargeGroup = new THREE.Group();
+    this.skillChargeGroup.visible = false;
+    this.skillChargeCore = new THREE.Mesh(
+      new THREE.SphereGeometry(0.75, 16, 14),
+      new THREE.MeshBasicMaterial({
+        color: 0xe6ffff,
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.skillChargeHalo = new THREE.Mesh(
+      new THREE.SphereGeometry(1.35, 16, 14),
+      new THREE.MeshBasicMaterial({
+        color: 0xb538ff,
+        transparent: true,
+        opacity: 0.55,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.skillChargeRingA = new THREE.Mesh(
+      new THREE.TorusGeometry(1.65, 0.11, 8, 28),
+      new THREE.MeshBasicMaterial({
+        color: 0x38f2ff,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.skillChargeRingB = new THREE.Mesh(
+      new THREE.TorusGeometry(2.15, 0.08, 8, 28),
+      new THREE.MeshBasicMaterial({
+        color: 0xc84dff,
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.skillChargeLight = new THREE.PointLight(0xc04dff, 7.5, 22);
+    this.skillChargeGroup.add(
+      this.skillChargeCore,
+      this.skillChargeHalo,
+      this.skillChargeRingA,
+      this.skillChargeRingB,
+      this.skillChargeLight
+    );
+    this.scene.add(this.skillChargeGroup);
 
     // Volcanic dorsal spikes along back
     this.spikes = [];
@@ -438,10 +494,13 @@ export class Kaiju {
       this.customGLB.wrapper.position.set(0, 0, 0);
     }
     this.heldBoulder.visible = false;
+    if (this.skillChargeGroup) this.skillChargeGroup.visible = false;
     this.state = 'idle';
     this.stateTimer = 0;
     this.actionCooldown = 2.6;
     this.hitApplied = false;
+    this.oscillatoryRemaining = 0;
+    this.oscillatoryInterval = 0;
     this.hurtFlashTimer = 0;
     this.whiteFlashTimer = 0;
     this.beamHitAccum = 0;
@@ -476,6 +535,41 @@ export class Kaiju {
     return out.copy(this.position)
       .add(new THREE.Vector3(0, 7.1, 0))
       .addScaledVector(forward, 2.2);
+  }
+
+  // Exact world-space emitter for Five King's giant left-hand Gan-Q Eyeball (EFF_UDE00 / L_TE)!
+  getEyeOriginWorld(out = new THREE.Vector3()) {
+    const forward = new THREE.Vector3(Math.sin(this.facingYaw), 0, Math.cos(this.facingYaw));
+    if (this.customGLB?.rig) {
+      const eyeNode = this.customGLB.rig.eyePoint || this.customGLB.rig.leftHand || this.customGLB.rig.leftForeArm;
+      if (eyeNode) {
+        eyeNode.updateMatrixWorld(true);
+        eyeNode.getWorldPosition(out);
+        out.addScaledVector(forward, this.customGLB.rig.eyePoint ? 0.55 : 0.95);
+        return out;
+      }
+    }
+    const leftSide = new THREE.Vector3(Math.cos(this.facingYaw), 0, -Math.sin(this.facingYaw));
+    return out.copy(this.position)
+      .add(new THREE.Vector3(0, 5.2, 0))
+      .addScaledVector(forward, 2.8)
+      .addScaledVector(leftSide, 2.1);
+  }
+
+  // Exact world-space emitter for Gomora's glowing nasal horn (Super Oscillatory Wave)!
+  getHornOriginWorld(out = new THREE.Vector3()) {
+    const forward = new THREE.Vector3(Math.sin(this.facingYaw), 0, Math.cos(this.facingYaw));
+    if (this.customGLB?.rig) {
+      const hornNode = this.customGLB.rig.hornPoint || this.customGLB.rig.head;
+      if (hornNode) {
+        hornNode.updateMatrixWorld(true);
+        hornNode.getWorldPosition(out);
+        out.addScaledVector(forward, this.customGLB.rig.hornPoint ? 0.7 : 1.7);
+        if (!this.customGLB.rig.hornPoint) out.y += 0.55;
+        return out;
+      }
+    }
+    return this.getMouthWorld(out).add(new THREE.Vector3(0, 0.75, 0));
   }
 
   takeDamage(amount, fromBeam = false) {
@@ -558,6 +652,40 @@ export class Kaiju {
     return true;
   }
 
+  // Five King Signature Skill: Left-Hand Giant Gan-Q Eye Laser!
+  commandEyeLaser() {
+    if (this.state === 'dead' || this.state === 'regen') return false;
+    this.state = 'windup_eye_laser';
+    this.stateTimer = 1.6;
+    this.hitApplied = false;
+    this.telegraphText = '👁️ 危险！五帝王左手大眼睛蓄力发射眼Q激光！';
+    this.telegraphDanger = true;
+    return true;
+  }
+
+  // Gomora Signature Skill: Nasal Horn Super Oscillatory Wave!
+  commandOscillatoryWave(count = 3) {
+    if (this.state === 'dead' || this.state === 'regen') return false;
+    this.state = 'windup_oscillatory';
+    this.stateTimer = 1.15;
+    this.oscillatoryRemaining = count;
+    this.oscillatoryInterval = 0;
+    this.telegraphText = '⚡ 危险！哥莫拉头角蓄力超振动波！快挥手打碎光环！';
+    this.telegraphDanger = true;
+    return true;
+  }
+
+  // Interrupt active signature skill (e.g. Ultraman slashes Five King while aiming eye laser!)
+  interruptSkill() {
+    if (this.state !== 'windup_eye_laser' && this.state !== 'eye_laser') return false;
+    this.state = 'stagger';
+    this.stateTimer = 1.3;
+    if (this.skillChargeGroup) this.skillChargeGroup.visible = false;
+    this.telegraphText = '💥 眼Q巨眼激光被打断 · 硬直中！';
+    this.telegraphDanger = false;
+    return true;
+  }
+
   setBeamClashPose(active) {
     if (this.state === 'dead') return;
     if (active) {
@@ -617,6 +745,10 @@ export class Kaiju {
       this.state === 'windup_slam' ||
       this.state === 'windup_fire' ||
       this.state === 'fire' ||
+      this.state === 'windup_eye_laser' ||
+      this.state === 'eye_laser' ||
+      this.state === 'windup_oscillatory' ||
+      this.state === 'oscillatory' ||
       this.state === 'regen' ||
       this.enraged;
     const wingSpeed = intense ? 5.6 : 2.6;
@@ -645,13 +777,33 @@ export class Kaiju {
 
     // State-specific torso, jaw & arm choreography!
     let spinePitch = 0.06 + b * 0.03;
+    let spineYaw = 0;
     let jawOpen = 0.1 + Math.sin(time * 2.5) * 0.06;
     let lArm = [0.5, -0.56, 0.66];
     let lFore = [0.16, -0.14, 0.97];
     let rArm = [-0.5, -0.56, 0.66];
     let rFore = [-0.16, -0.14, 0.97];
 
-    if (this.state === 'beam_clash' || this.state === 'fire') {
+    if (this.state === 'windup_eye_laser' || this.state === 'eye_laser') {
+      // Five King thrusts its giant LEFT-HAND Gan-Q Eyeball boldly straight at Ultraman!
+      const firing = this.state === 'eye_laser';
+      spinePitch = firing ? 0.12 : -0.06;
+      spineYaw = -0.26;
+      jawOpen = firing ? 0.66 : 0.44;
+      lArm = [0.12, 0.08, 0.99];
+      lFore = [0.06, 0.06, 0.99];
+      rArm = [-0.74, -0.36, 0.56];
+      rFore = [-0.45, -0.18, 0.87];
+    } else if (this.state === 'windup_oscillatory' || this.state === 'oscillatory') {
+      // Gomora lowers its horned crest & thrusts Super Oscillatory Wave forward!
+      const firing = this.state === 'oscillatory';
+      spinePitch = firing ? 0.34 : -0.16;
+      jawOpen = firing ? 0.72 : 0.48;
+      lArm = [0.76, -0.25, 0.58];
+      lFore = [0.42, 0.15, 0.88];
+      rArm = [-0.76, -0.25, 0.58];
+      rFore = [-0.42, 0.15, 0.88];
+    } else if (this.state === 'beam_clash' || this.state === 'fire') {
       spinePitch = 0.14;
       jawOpen = 0.72;
       lArm = [0.76, 0.18, 0.62];
@@ -705,9 +857,9 @@ export class Kaiju {
       jawOpen = 0.38;
     }
 
-    rotateRigBone(glb, 'spine1', spinePitch * 0.55, 0, 0, rate);
-    rotateRigBone(glb, 'spine2', spinePitch * 0.55, 0, 0, rate);
-    rotateRigBone(glb, 'head', -spinePitch * 0.35, Math.sin(time * 1.4) * 0.08, 0, rate);
+    rotateRigBone(glb, 'spine1', spinePitch * 0.55, spineYaw * 0.55, 0, rate);
+    rotateRigBone(glb, 'spine2', spinePitch * 0.55, spineYaw * 0.55, 0, rate);
+    rotateRigBone(glb, 'head', -spinePitch * 0.35, -spineYaw * 0.6 + Math.sin(time * 1.4) * 0.08, 0, rate);
     rotateRigBone(glb, 'jaw', jawOpen, 0, 0, rate);
 
     if (glb.hasRig) {
@@ -720,6 +872,7 @@ export class Kaiju {
 
   updateMenuIdle(time, dt) {
     this.heldBoulder.visible = false;
+    if (this.skillChargeGroup) this.skillChargeGroup.visible = false;
     this.dangerRing.material.opacity = 0;
     if (this.customGLB) {
       this._updateCustomGLBMaterials();
@@ -757,10 +910,37 @@ export class Kaiju {
       this.bellyMat.emissive.setHex(0x000000);
     }
 
-    // Held boulder visibility
+    // Held boulder & signature skill charging orb visibility
     this.heldBoulder.visible = this.state === 'windup_throw';
     if (this.heldBoulder.visible) {
       this.heldBoulder.rotation.y = time * 2.5;
+    }
+
+    const isEyeSkill = this.state === 'windup_eye_laser' || this.state === 'eye_laser';
+    const isHornSkill = this.state === 'windup_oscillatory' || this.state === 'oscillatory';
+    if (this.skillChargeGroup) {
+      this.skillChargeGroup.visible = (isEyeSkill || isHornSkill) && this.state !== 'dead';
+      if (this.skillChargeGroup.visible) {
+        if (isEyeSkill) {
+          this.getEyeOriginWorld(this.skillChargeGroup.position);
+          this.skillChargeCore.material.color.setHex(0xe8ffff);
+          this.skillChargeHalo.material.color.setHex(0xb538ff);
+          this.skillChargeRingA.material.color.setHex(0x38f2ff);
+          this.skillChargeRingB.material.color.setHex(0xd44dff);
+          this.skillChargeLight.color.setHex(0xc04dff);
+        } else {
+          this.getHornOriginWorld(this.skillChargeGroup.position);
+          this.skillChargeCore.material.color.setHex(0xfffbe0);
+          this.skillChargeHalo.material.color.setHex(0xff981a);
+          this.skillChargeRingA.material.color.setHex(0xffe44d);
+          this.skillChargeRingB.material.color.setHex(0xff5a14);
+          this.skillChargeLight.color.setHex(0xffae24);
+        }
+        const chargePulse = (this.state === 'eye_laser' || this.state === 'oscillatory' ? 1.25 : 0.95) + Math.sin(time * 28) * 0.22;
+        this.skillChargeGroup.scale.setScalar(chargePulse);
+        this.skillChargeRingA.rotation.set(time * 6.5, time * 5.0, 0);
+        this.skillChargeRingB.rotation.set(-time * 5.5, 0, time * 7.2);
+      }
     }
 
     // Update dorsal spike glow
@@ -1021,6 +1201,82 @@ export class Kaiju {
         callbacks.onShootFireball(mouth, aimDir);
       }
       if (this.fireballsRemaining <= 0 && this.fireballInterval <= -0.25) {
+        this.state = 'idle';
+      }
+      return;
+    }
+
+    // Five King Left-Hand Giant Eye Laser windup -> continuous crackling laser!
+    if (this.state === 'windup_eye_laser') {
+      this.stateTimer -= dt;
+      if (this.customGLB) {
+        this._animateCustomGLB(time, dt);
+      } else {
+        this.upperBody.rotation.x = THREE.MathUtils.lerp(this.upperBody.rotation.x, -0.1, dt * 8);
+        this.leftArm.rotation.x = THREE.MathUtils.lerp(this.leftArm.rotation.x, -1.55, dt * 10);
+        this.jaw.rotation.x = 0.52;
+        this._animateTail(time, 1.8);
+      }
+      if (this.stateTimer <= 0) {
+        this.state = 'eye_laser';
+        this.stateTimer = 2.6;
+        if (callbacks.onEyeLaserStart) callbacks.onEyeLaserStart(this.getEyeOriginWorld());
+      }
+      return;
+    }
+
+    if (this.state === 'eye_laser') {
+      this.stateTimer -= dt;
+      if (this.customGLB) {
+        this._animateCustomGLB(time, dt);
+      } else {
+        this.upperBody.rotation.x = THREE.MathUtils.lerp(this.upperBody.rotation.x, 0.12, dt * 8);
+        this.leftArm.rotation.x = THREE.MathUtils.lerp(this.leftArm.rotation.x, -1.58, dt * 10);
+        this.jaw.rotation.x = 0.7;
+        this._animateTail(time, 2.0);
+      }
+      const eyeOrigin = this.getEyeOriginWorld();
+      if (callbacks.onEyeLaserTick) callbacks.onEyeLaserTick(eyeOrigin, dt);
+      if (this.stateTimer <= 0) {
+        this.state = 'idle';
+        if (callbacks.onEyeLaserEnd) callbacks.onEyeLaserEnd();
+      }
+      return;
+    }
+
+    // Gomora Horn Super Oscillatory Wave windup -> 3 golden shockwave rings!
+    if (this.state === 'windup_oscillatory') {
+      this.stateTimer -= dt;
+      if (this.customGLB) {
+        this._animateCustomGLB(time, dt);
+      } else {
+        this.upperBody.rotation.x = THREE.MathUtils.lerp(this.upperBody.rotation.x, -0.25, dt * 8);
+        this.jaw.rotation.x = 0.55;
+        this._animateTail(time, 1.5);
+      }
+      if (this.stateTimer <= 0) {
+        this.state = 'oscillatory';
+        this.oscillatoryInterval = 0;
+      }
+      return;
+    }
+
+    if (this.state === 'oscillatory') {
+      this.oscillatoryInterval -= dt;
+      if (this.customGLB) {
+        this._animateCustomGLB(time, dt);
+      } else {
+        this.upperBody.rotation.x = THREE.MathUtils.lerp(this.upperBody.rotation.x, 0.3, dt * 10);
+        this.jaw.rotation.x = 0.72;
+        this._animateTail(time, 1.6);
+      }
+      if (this.oscillatoryInterval <= 0 && this.oscillatoryRemaining > 0) {
+        this.oscillatoryRemaining -= 1;
+        this.oscillatoryInterval = 1.45;
+        const hornOrigin = this.getHornOriginWorld();
+        if (callbacks.onShootOscillatory) callbacks.onShootOscillatory(hornOrigin);
+      }
+      if (this.oscillatoryRemaining <= 0 && this.oscillatoryInterval <= -0.25) {
         this.state = 'idle';
       }
     }

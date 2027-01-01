@@ -207,6 +207,13 @@ function detectSkeletonRig(bones) {
     leftPincer: findBoneByPatterns(bones, [/^l_hasami(_\d+)?$/i]),
     rightPincer: findBoneByPatterns(bones, [/^r_hasami(_\d+)?$/i]),
     mouthPoint: findBoneByPatterns(bones, [/^eff_kuchi(_\d+)?$/i, /gomo_ii_ef_null01(?!_end)/i]),
+    // Five King's left-hand giant Gan-Q eyeball VFX node & Gomora's nasal horn emitter
+    eyePoint: findBoneByPatterns(bones, [/^eff_ude00(_\d+)?$/i]),
+    hornPoint: findBoneByPatterns(bones, [
+      /gomo_ii_ef_null02(?!_end)/i,
+      /gomo_ii_ef_null01(?!_end)/i,
+      /^eff_head(_\d+)?$/i,
+    ]),
   };
 
   // Collect ordered multi-segment tail bones (SHIPPO1..7)
