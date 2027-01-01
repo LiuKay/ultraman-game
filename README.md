@@ -118,6 +118,7 @@ ultraman-game/
 ├── docs/screenshots/           # README 运行截图
 ├── public/
 │   ├── sw.js                   # 双层缓存 Service Worker（1.8s 网络优先 + 模型持久化）
+│   ├── robots.txt              # 禁止搜索引擎收录（个人学习/亲子自用站点）
 │   ├── _headers                # Cloudflare Pages 兼容响应头配置
 │   ├── manifest.webmanifest    # PWA 主屏幕清单
 │   ├── models/
@@ -172,6 +173,19 @@ npm run preview
   - 绑定自定义域名并开启免费边缘 HTTPS 证书 + 强制 HTTPS 即可。
 - **备选：Cloudflare Pages / Vercel / Netlify**
   - 同样导入 GitHub 仓库，构建命令 `npm run build`，输出目录 `dist`，项目已同时内置 [public/_headers](public/_headers)。
+
+---
+
+## 📜 版权与免责声明（Disclaimer）
+
+本项目为**个人前端技术学习、体感交互实验与家庭亲子娱乐用途的非官方同人作品（Unofficial Fan Project）**，完全免费且不含任何广告、收费、打赏或商业推广行为：
+
+1. **IP 与商标归属**：`奥特曼（ULTRAMAN）`、`戴拿奥特曼（ULTRAMAN DYNA）`、`哥莫拉（GOMORA）`、`索尔捷特光线` 等相关角色形象、名称与特摄设定，其著作权与商标权均归 **圆谷制作株式会社（Tsuburaya Productions Co., Ltd.）** 及其各地区官方授权代理方所有。本项目与圆谷制作及任何官方机构无任何关联，亦非官方出品。
+2. **第三方素材与原创范围**：
+   - 项目中的游戏交互逻辑、体感识别算法、程序化 3D 场景与怪兽、特效、音效及动态 BGM（`src/bgm.js`、`src/audio.js`）均为独立原创代码；
+   - 默认角色 3D 模型（`public/models/ultraman-dyna.glb`）来自互联网公开免费下载的第三方建模素材，合影参考立绘为个人学习测试用同人生成图，仅供非商业个人欣赏与技术演示，**请勿将本仓库内的角色模型、立绘或配音素材用于任何商业用途或二次商用分发**；
+   - 开源依赖遵循各自许可协议：Three.js（MIT）、TensorFlow.js / MoveNet（Apache-2.0）、Vite（MIT）。
+3. **侵权反馈与即刻下架**：如权利方或素材原作者认为本仓库或演示站点中的任何内容侵犯了您的合法权益，请通过 GitHub Issues 或联系仓库维护者告知，我们将在确认后第一时间移除相关内容或关闭公开展示。
 
 ---
 
