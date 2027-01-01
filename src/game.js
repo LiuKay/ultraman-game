@@ -218,13 +218,13 @@ export class UltramanGame {
       heroActiveInfo: document.getElementById('hero-active-info'),
       kaijuActiveInfo: document.getElementById('kaiju-active-info'),
       rosterPicker: document.getElementById('roster-picker'),
+      rematchBanner: document.getElementById('rematch-banner'),
       heroRosterPills: document.getElementById('hero-roster-pills'),
       kaijuRosterPills: document.getElementById('kaiju-roster-pills'),
       ultraTypeTag: document.getElementById('ultra-type-tag'),
       ultraFighterName: document.getElementById('ultra-fighter-name'),
       ultraEnergyLabel: document.getElementById('ultra-energy-label'),
       kaijuFighterName: document.getElementById('kaiju-fighter-name'),
-      btnBackRoster: document.getElementById('btn-back-roster'),
       btnStartMotion: document.getElementById('btn-start-motion'),
       btnStartKeyboard: document.getElementById('btn-start-keyboard'),
       btnImportGlb: document.getElementById('btn-import-glb'),
@@ -425,7 +425,11 @@ export class UltramanGame {
       this.keys.add(code);
 
       if (code === 'KeyR' && this.mode !== 'menu') {
-        this.startFlow();
+        if (this.mode === 'victory' || this.mode === 'defeat') {
+          this._openRematchRoster();
+        } else {
+          this.startFlow();
+        }
         return;
       }
       if (code === 'KeyC' && this.motionEnabled) {
@@ -543,11 +547,7 @@ export class UltramanGame {
 
     this.ui.btnRestart.addEventListener('click', () => {
       this._unlockAudioOnGesture();
-      this.startFlow();
-    });
-    this.ui.btnBackRoster?.addEventListener('click', () => {
-      this._unlockAudioOnGesture();
-      this._returnToStartRoster();
+      this._openRematchRoster();
     });
     this.ui.btnPhotoCard.addEventListener('click', () => this._openPhotoPreview({ autoCountdown: true }));
     this.ui.btnSnapPhoto.addEventListener('click', () => this._snapHeroPhoto());
@@ -659,10 +659,18 @@ export class UltramanGame {
       for (const hero of HERO_ROSTER) {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'roster-pill';
+        btn.className = 'roster-card roster-card-hero';
         btn.dataset.heroId = hero.id;
         btn.style.setProperty('--pill-accent', hero.accentCss);
-        btn.innerHTML = `<span class="roster-pill-dot" aria-hidden="true"></span><span>${hero.shortName}</span><span class="roster-pill-badge">${hero.badge}</span>`;
+        const imgUrl = new URL(hero.portrait, document.baseURI).href;
+        btn.innerHTML = `
+          <div class="roster-card-img-wrap">
+            <img class="roster-card-img" src="${imgUrl}" alt="${hero.cnName}" loading="eager" decoding="async" />
+            <span class="roster-card-check" aria-hidden="true">✓</span>
+          </div>
+          <span class="roster-card-name">${hero.shortName}</span>
+          <span class="roster-card-sub">${hero.badge}</span>
+        `;
         btn.addEventListener('click', () => this._selectHero(hero.id));
         this.ui.heroRosterPills.appendChild(btn);
       }
@@ -672,10 +680,20 @@ export class UltramanGame {
       for (const kaiju of KAIJU_ROSTER) {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'roster-pill';
+        btn.className = 'roster-card roster-card-kaiju';
         btn.dataset.kaijuId = kaiju.id;
         btn.style.setProperty('--pill-accent', kaiju.accentCss);
-        btn.innerHTML = `<span class="roster-pill-dot" aria-hidden="true"></span><span>${kaiju.shortName}</span><span class="roster-pill-badge">${kaiju.badge}</span>`;
+        const imgUrl = new URL(kaiju.portrait, document.baseURI).href;
+        btn.innerHTML = `
+          <div class="roster-card-img-wrap">
+            <img class="roster-card-img" src="${imgUrl}" alt="${kaiju.cnName}" loading="eager" decoding="async" />
+            <span class="roster-card-check" aria-hidden="true">✓</span>
+          </div>
+          <div class="roster-card-meta">
+            <span class="roster-card-name">${kaiju.shortName}</span>
+            <span class="roster-card-sub">${kaiju.badge}</span>
+          </div>
+        `;
         btn.addEventListener('click', () => this._selectKaiju(kaiju.id));
         this.ui.kaijuRosterPills.appendChild(btn);
       }
@@ -687,12 +705,12 @@ export class UltramanGame {
     const k = this.kaijuConfig;
 
     if (this.ui.heroRosterPills) {
-      this.ui.heroRosterPills.querySelectorAll('.roster-pill').forEach((btn) => {
+      this.ui.heroRosterPills.querySelectorAll('.roster-card').forEach((btn) => {
         btn.classList.toggle('active', btn.dataset.heroId === h.id);
       });
     }
     if (this.ui.kaijuRosterPills) {
-      this.ui.kaijuRosterPills.querySelectorAll('.roster-pill').forEach((btn) => {
+      this.ui.kaijuRosterPills.querySelectorAll('.roster-card').forEach((btn) => {
         btn.classList.toggle('active', btn.dataset.kaijuId === k.id);
       });
     }
@@ -802,7 +820,25 @@ export class UltramanGame {
     }
   }
 
-  _returnToStartRoster() {
+  _syncStartActionLabels(isRematch = false) {
+    this.ui.rematchBanner?.classList.toggle('hidden', !isRematch);
+    if (this.ui.btnStartMotion) {
+      this.ui.btnStartMotion.textContent =
+        this.motionEnabled && this.poseTracker.enabled
+          ? '⚡ 选好啦 · 立即变身出击！'
+          : '📷 开启摄像头 · 变身出击';
+    }
+    if (this.ui.btnStartKeyboard) {
+      this.ui.btnStartKeyboard.textContent =
+        isRematch && !this.motionEnabled ? '⚡ 选好啦 · 键鼠出击' : '改用键鼠体验';
+    }
+  }
+
+  _openRematchRoster() {
+    if (this._isRestReminderDue()) {
+      this._showRestOverlay({ allowPhoto: this.mode === 'victory' && this.motionEnabled });
+      return;
+    }
     this._cancelPhotoCountdown();
     this._clearVictoryBgmTimer();
     this._victoryBgmReady = false;
@@ -817,6 +853,7 @@ export class UltramanGame {
     this.ui.photoPreviewWrap.classList.add('hidden');
     this.ui.startOverlay.classList.remove('hidden');
     this._syncRosterTexts();
+    this._syncStartActionLabels(true);
   }
 
   _initCameraPreload() {
@@ -1111,7 +1148,7 @@ export class UltramanGame {
     this.poseTracker.setPaused(false);
     this.ui.endRestNotice?.classList.add('hidden');
     if (this.ui.btnRestart) {
-      this.ui.btnRestart.textContent = '再次变身迎战 (R)';
+      this.ui.btnRestart.textContent = '🦸 再来一盘 · 选奥特曼 (R)';
     }
 
     // If camera was shut down during rest acceptance, return cleanly to Start Screen so parent can re-enable camera.
@@ -1120,6 +1157,7 @@ export class UltramanGame {
       this.ui.hud.classList.add('hidden');
       this.ui.endOverlay.classList.add('hidden');
       this.ui.startOverlay.classList.remove('hidden');
+      this._syncStartActionLabels(false);
       this._syncBGMMode();
     } else if (this.mode === 'victory' || this.mode === 'defeat') {
       this.ui.handsfreeRestart.classList.remove('hidden');
@@ -1133,6 +1171,12 @@ export class UltramanGame {
       this._showRestOverlay({ allowPhoto: false });
       return;
     }
+    // If camera is already active (e.g. rematch after choosing a new Ultraman!), launch immediately with 0 delay!
+    if (this.motionEnabled && this.poseTracker.enabled) {
+      this._setMotionUI(true);
+      this.startFlow();
+      return;
+    }
     this.ui.btnStartMotion.disabled = true;
     this.ui.btnStartMotion.textContent = '正在启动体感识别...';
     this.ui.camStatusMsg.className = 'cam-status-msg';
@@ -1142,7 +1186,7 @@ export class UltramanGame {
     });
 
     this.ui.btnStartMotion.disabled = false;
-    this.ui.btnStartMotion.textContent = '📷 开启摄像头 · 变身出击';
+    this._syncStartActionLabels(false);
 
     if (ok) {
       this.motionEnabled = true;
@@ -1225,6 +1269,7 @@ export class UltramanGame {
     this.voice.prefetchRemaining();
     this._rosterStatusUntil = 0;
     this._resetEntities();
+    this.ui.rematchBanner?.classList.add('hidden');
     this.ui.startOverlay.classList.add('hidden');
     this.ui.endOverlay.classList.add('hidden');
     this.ui.hud.classList.remove('hidden');
@@ -1649,7 +1694,9 @@ export class UltramanGame {
       this.ui.statBeams.textContent = `${this.stats.beamFinishers} 次`;
       this.ui.endRestNotice?.classList.toggle('hidden', !restDue);
       if (this.ui.btnRestart) {
-        this.ui.btnRestart.textContent = restDue ? '🌙 陪戴拿回光之国充能休息' : '再次变身迎战 (R)';
+        this.ui.btnRestart.textContent = restDue
+          ? '🌙 陪戴拿回光之国充能休息'
+          : '🦸 再来一盘 · 选奥特曼 (R)';
       }
       this.ui.handsfreeRestart.classList.toggle('hidden', !this.motionEnabled || restDue);
       this.ui.btnPhotoCard.classList.toggle('hidden', !this.motionEnabled || !victory);
@@ -2673,7 +2720,7 @@ export class UltramanGame {
         const pct = Math.round(poseState.handsRaisedProgress * 100);
         this.ui.handsfreeFill.style.width = `${pct}%`;
         if (poseState.handsRaisedProgress >= 0.98) {
-          this.startFlow();
+          this._openRematchRoster();
         }
       }
     }

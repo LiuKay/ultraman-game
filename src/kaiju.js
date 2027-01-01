@@ -285,15 +285,15 @@ export class Kaiju {
     buildHorn(1);
 
     // Glowing menacing eyes
-    const eyeGeo = new THREE.SphereGeometry(0.2, 10, 10);
+    const eyeGeo = new THREE.SphereGeometry(0.22, 10, 10);
     const leftEye = new THREE.Mesh(eyeGeo, this.eyeMat);
-    leftEye.position.set(-0.66, 0.62, 1.32);
-    leftEye.scale.set(1.1, 0.65, 0.6);
+    leftEye.position.set(-0.56, 0.64, 1.48);
+    leftEye.scale.set(1.15, 0.68, 0.55);
     this.head.add(leftEye);
 
     const rightEye = new THREE.Mesh(eyeGeo, this.eyeMat);
-    rightEye.position.set(0.66, 0.62, 1.32);
-    rightEye.scale.set(1.1, 0.65, 0.6);
+    rightEye.position.set(0.56, 0.64, 1.48);
+    rightEye.scale.set(1.15, 0.68, 0.55);
     this.head.add(rightEye);
 
     // Articulated Jaw with fangs
