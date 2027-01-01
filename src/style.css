@@ -713,13 +713,15 @@ body {
 }
 
 .fighter-name {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 800;
-  letter-spacing: 0.04em;
-  line-height: 1.2;
+  letter-spacing: 0.03em;
+  line-height: 1.25;
 }
 
 .fighter-name small {
+  display: inline-block;
+  white-space: nowrap;
   font-size: 12px;
   font-weight: 600;
   color: var(--text-muted);
@@ -1033,6 +1035,168 @@ body {
 
 .brief-item strong {
   color: var(--specium-cyan);
+}
+
+.start-card {
+  width: min(650px, 100%);
+  padding: 18px 24px;
+}
+
+.start-card .eyebrow {
+  margin-bottom: 5px;
+}
+
+.start-card .main-title {
+  font-size: clamp(22px, 3.2vw, 32px);
+  margin-bottom: 6px;
+}
+
+.start-card .subtitle {
+  margin-bottom: 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.start-card .briefing-grid {
+  margin-bottom: 11px;
+  gap: 7px;
+}
+
+.start-card .brief-item {
+  padding: 7px 10px;
+}
+
+.start-card .brief-key {
+  font-size: 10.5px;
+  margin-bottom: 2px;
+}
+
+.start-card .brief-val {
+  font-size: 12px;
+}
+
+.start-card .start-actions {
+  gap: 7px;
+}
+
+.start-card .primary-btn {
+  padding: 10px 28px;
+  font-size: 14px;
+}
+
+.start-card .secondary-btn {
+  padding: 7px 18px;
+  font-size: 12px;
+}
+
+.start-card .cam-status-msg {
+  margin-top: 8px;
+}
+
+.start-card .rest-guard-bar {
+  margin: 7px auto 2px;
+  padding: 6px 10px;
+  gap: 4px;
+}
+
+.start-card .app-version-row {
+  margin-top: 6px;
+}
+
+.roster-picker {
+  margin-bottom: 10px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: rgba(56, 232, 255, 0.06);
+  border: 1px solid rgba(56, 232, 255, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  text-align: left;
+}
+
+.roster-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.roster-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.roster-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: #ffe266;
+}
+
+.roster-active-info {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--specium-cyan);
+}
+
+.roster-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.roster-pill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(196, 224, 255, 0.24);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(226, 238, 255, 0.86);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.1s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.roster-pill:hover {
+  background: rgba(56, 232, 255, 0.16);
+  border-color: rgba(56, 232, 255, 0.55);
+  color: #ffffff;
+}
+
+.roster-pill:active {
+  transform: scale(0.96);
+}
+
+.roster-pill.active {
+  background: rgba(56, 232, 255, 0.22);
+  border-color: var(--pill-accent, #38e8ff);
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(56, 232, 255, 0.32);
+}
+
+.roster-pill-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--pill-accent, #38e8ff);
+  box-shadow: 0 0 6px var(--pill-accent, #38e8ff);
+  flex-shrink: 0;
+}
+
+.roster-pill-badge {
+  font-size: 10px;
+  font-weight: 700;
+  color: rgba(226, 240, 255, 0.72);
+}
+
+.roster-pill.active .roster-pill-badge {
+  color: #ffe266;
 }
 
 .start-actions {

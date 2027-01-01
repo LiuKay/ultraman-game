@@ -43,11 +43,11 @@
   <!-- Tokusatsu Kaiju Entrance Dossier Card -->
   <div id="kaiju-dossier" class="kaiju-dossier hidden">
     <div class="dossier-tag">KAIJU WARNING · 怪兽登场</div>
-    <h3 class="dossier-name">熔岩巨兽 · VULCAN-GOMORA</h3>
-    <div class="dossier-specs">
-      <span>身高：<strong>65 米</strong></span>
+    <h3 class="dossier-name" id="dossier-name">古代怪兽 · GOMORA</h3>
+    <div class="dossier-specs" id="dossier-specs">
+      <span>身高：<strong>40 米</strong></span>
       <span>体重：<strong>20,000 吨</strong></span>
-      <span>绝招：<strong>巨石投掷 · 熔岩射线</strong></span>
+      <span>绝招：<strong>巨石投掷 · 超振动波</strong></span>
     </div>
   </div>
 
@@ -61,8 +61,8 @@
             <span class="color-timer-core"></span>
           </div>
           <div class="fighter-title">
-            <span class="fighter-tag">FLASH TYPE · 闪亮型</span>
-            <h2 class="fighter-name">ULTRAMAN DYNA <small>戴拿奥特曼</small></h2>
+            <span class="fighter-tag" id="ultra-type-tag">FLASH TYPE · 闪亮型</span>
+            <h2 class="fighter-name" id="ultra-fighter-name">ULTRAMAN DYNA <small>戴拿奥特曼</small></h2>
           </div>
           <div class="hp-readout" id="ultra-hp-text">3000 / 3000</div>
         </div>
@@ -71,7 +71,7 @@
           <div class="bar-ghost" id="ultra-hp-ghost"></div>
         </div>
         <div class="energy-row">
-          <span class="energy-label">SOLGENT 必杀星能</span>
+          <span class="energy-label" id="ultra-energy-label">SOLGENT 必杀星能</span>
           <span class="energy-pct" id="ultra-energy-text">0 / 5 颗星</span>
         </div>
         <div class="star-gauge" id="star-gauge" aria-label="必杀能量星槽">
@@ -98,8 +98,8 @@
           <div class="fighter-header">
             <div class="hp-readout" id="kaiju-hp-text">4200 / 4200</div>
             <div class="fighter-title align-right">
-              <span class="fighter-tag tag-kaiju" id="kaiju-phase-tag">古代怪兽 · 第一回合</span>
-              <h2 class="fighter-name"><small>熔岩巨兽</small> VULCAN-GOMORA</h2>
+              <span class="fighter-tag tag-kaiju" id="kaiju-phase-tag">古代怪兽 · 决战中</span>
+              <h2 class="fighter-name" id="kaiju-fighter-name"><small>古代怪兽</small> GOMORA</h2>
             </div>
           </div>
           <div class="bar-track hp-track">
@@ -162,16 +162,34 @@
 
   <!-- Start Screen -->
   <div id="start-overlay" class="overlay">
-    <div class="overlay-card">
-      <div class="eyebrow">ULTRAMAN DYNA · 3D ARCADE MOTION BATTLE</div>
-      <h1 class="main-title">戴拿奥特曼 · 变身大决战</h1>
+    <div class="overlay-card start-card">
+      <div class="eyebrow">ULTRAMAN 3D · ARCADE MOTION BATTLE</div>
+      <h1 class="main-title" id="start-main-title">戴拿奥特曼 · 变身大决战</h1>
       <p class="subtitle">
-        打开摄像头，跟着语音和提示一起玩！<strong>高举单手变身</strong> → <strong>连打发飞镖</strong> → <strong>挥手碎巨石</strong> → <strong>满星十字对波终结怪兽</strong>！
+        打开摄像头，跟着语音和提示一起玩！<strong>高举单手变身</strong> → <strong>连打发弯刀波</strong> → <strong>挥手碎巨石</strong> → <strong>满星十字对波终结怪兽</strong>！
       </p>
+
+      <div class="roster-picker" id="roster-picker">
+        <div class="roster-group">
+          <div class="roster-head">
+            <span class="roster-label">🦸 出战奥特曼</span>
+            <span class="roster-active-info" id="hero-active-info">戴拿·闪亮 · 索尔捷特光线</span>
+          </div>
+          <div class="roster-pills" id="hero-roster-pills" role="group" aria-label="选择出战奥特曼"></div>
+        </div>
+        <div class="roster-group">
+          <div class="roster-head">
+            <span class="roster-label">🦖 挑战怪兽</span>
+            <span class="roster-active-info" id="kaiju-active-info">古代怪兽 · 哥莫拉</span>
+          </div>
+          <div class="roster-pills" id="kaiju-roster-pills" role="group" aria-label="选择挑战怪兽"></div>
+        </div>
+      </div>
+
       <div class="briefing-grid">
         <div class="brief-item brief-highlight">
           <div class="brief-key">✨ 1. 闪光变身</div>
-          <div class="brief-val">开场 <strong>高举一只手</strong> 触发戴拿登场</div>
+          <div class="brief-val">开场 <strong>高举一只手</strong> 触发奥特曼登场</div>
         </div>
         <div class="brief-item">
           <div class="brief-key">🌙 2. 手刀弯刀波 & 碎巨石</div>
@@ -272,6 +290,7 @@
       <div class="end-actions">
         <button id="btn-restart" class="primary-btn" type="button">再次变身迎战 (R)</button>
         <button id="btn-photo-card" class="secondary-btn hidden" type="button">📸 5秒倒计时 · 拍勇士合影卡</button>
+        <button id="btn-back-roster" class="secondary-btn" type="button">🦸 换奥特曼 / 怪兽</button>
       </div>
       <div class="handsfree-restart hidden" id="handsfree-restart">
         <div class="handsfree-label">🙌 或保持 <strong>双手高举</strong> 免手触再来一局</div>

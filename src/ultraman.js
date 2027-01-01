@@ -8,6 +8,7 @@ import {
 } from './dynaPBR.js';
 import { fetchAssetArrayBuffer } from './assetUrls.js';
 import { aimRigLimb, loadCustomUltramanGLB, rotateRigBone } from './glbAvatar.js';
+import { getHeroById } from './roster.js';
 
 function createDynaEyeTexture() {
   const canvas = document.createElement('canvas');
@@ -42,9 +43,12 @@ function createDynaEyeTexture() {
 }
 
 export class Ultraman {
-  constructor(scene) {
+  constructor(scene, initialHeroConfig = getHeroById('dyna_flash')) {
     this.scene = scene;
     this.group = new THREE.Group();
+    this.heroConfig = initialHeroConfig;
+    this._heroLoadSeq = 0;
+    this._glbCache = new Map();
 
     // Gameplay stats (generous kid-friendly HP so kids can enjoy a long heroic battle!)
     this.maxHp = 3000;
@@ -92,31 +96,91 @@ export class Ultraman {
     this.hurtFlashMats = [];
     this._buildSharedEffects();
     this._buildSolgentBeam();
+    this.applyHeroVisualTheme(this.heroConfig);
     scene.add(this.group);
 
-    // Automatically check if user placed a custom model at public/models/ultraman-dyna.glb
-    this.defaultModelReady = this._tryAutoloadLocalGLB();
+    // Load selected hero GLB on demand (default Dyna Flash Type)
+    this.defaultModelReady = this.setHero(this.heroConfig);
   }
 
-  async _tryAutoloadLocalGLB() {
+  applyHeroVisualTheme(heroConfig) {
+    const cfg = heroConfig || this.heroConfig;
+    const bc = cfg?.beamColors;
+    if (!bc) return;
+    if (this.beamCore) this.beamCore.material.color.setHex(bc.core);
+    if (this.beamSheath) this.beamSheath.material.color.setHex(bc.sheath);
+    if (this.beamHalo) this.beamHalo.material.color.setHex(bc.halo);
+    if (this.muzzleFlare) this.muzzleFlare.material.color.setHex(bc.flare);
+    if (this.impactFlare) this.impactFlare.material.color.setHex(bc.flare);
+    if (this.muzzleLight) this.muzzleLight.color.setHex(bc.light);
+    if (this.impactLight) this.impactLight.color.setHex(bc.flare);
+    if (this.beamRings && bc.rings) {
+      this.beamRings.forEach((ring, i) => {
+        ring.material.color.setHex(bc.rings[i % bc.rings.length]);
+      });
+    }
+    if (this.shieldDisk) this.shieldDisk.material.color.setHex(bc.shield);
+    if (this.shieldRim) this.shieldRim.material.color.setHex(bc.flare);
+    if (this.shieldLight) this.shieldLight.color.setHex(bc.shield);
+    if (this.dashAura) this.dashAura.material.color.setHex(bc.shield);
+  }
+
+  async setHero(heroConfig, onProgress = null) {
+    const cfg = heroConfig || getHeroById('dyna_flash');
+    const seq = ++this._heroLoadSeq;
+    this.heroConfig = cfg;
+    this.applyHeroVisualTheme(cfg);
+
+    const cached = this._glbCache.get(cfg.id);
+    if (cached) {
+      if (this.customGLB && this.customGLB !== cached) {
+        this.group.remove(this.customGLB.wrapper);
+      }
+      this.customGLB = cached;
+      if (cached.wrapper.parent !== this.group) {
+        this.group.add(cached.wrapper);
+      }
+      this.proceduralRoot.visible = false;
+      return cached;
+    }
+
     try {
-      const { buffer } = await fetchAssetArrayBuffer('models/ultraman-dyna.glb', {
+      const { buffer } = await fetchAssetArrayBuffer(cfg.modelPath, {
         mime: 'model/gltf-binary',
-        expectedBytes: 479228,
+        originOnly: Boolean(cfg.originOnly),
+        expectedBytes: cfg.expectedBytes || 0,
+        onProgress,
       });
       const blobUrl = URL.createObjectURL(new Blob([buffer], { type: 'model/gltf-binary' }));
+      let loaded;
       try {
-        await this.loadGLBFromUrl(blobUrl, true);
+        loaded = await loadCustomUltramanGLB(blobUrl, {
+          stripMeshPatterns: cfg.stripMeshPatterns || [],
+        });
       } finally {
         URL.revokeObjectURL(blobUrl);
       }
-    } catch {
-      if (!this.customGLB) this._ensureProceduralModel();
+      this._glbCache.set(cfg.id, loaded);
+      if (seq !== this._heroLoadSeq) {
+        return loaded;
+      }
+      if (this.customGLB) {
+        this.group.remove(this.customGLB.wrapper);
+      }
+      this.customGLB = loaded;
+      this.group.add(loaded.wrapper);
+      this.proceduralRoot.visible = false;
+      return loaded;
+    } catch (err) {
+      if (seq === this._heroLoadSeq && !this.customGLB) {
+        this._ensureProceduralModel();
+      }
+      throw err;
     }
   }
 
-  async loadGLBFromUrl(url, isDefault = false) {
-    const loaded = await loadCustomUltramanGLB(url);
+  async loadGLBFromUrl(url, isDefault = false, options = {}) {
+    const loaded = await loadCustomUltramanGLB(url, options);
     if (isDefault && (this.customGLB || this.body)) return;
     if (this.customGLB) {
       this.group.remove(this.customGLB.wrapper);
@@ -128,9 +192,16 @@ export class Ultraman {
   }
 
   async loadGLBFromFile(file) {
+    this._heroLoadSeq += 1;
     const objectUrl = URL.createObjectURL(file);
     try {
-      return await this.loadGLBFromUrl(objectUrl);
+      const loaded = await this.loadGLBFromUrl(objectUrl, false);
+      this.heroConfig = {
+        ...this.heroConfig,
+        id: 'custom_glb',
+        useStickerPoses: false,
+      };
+      return loaded;
     } finally {
       URL.revokeObjectURL(objectUrl);
     }
@@ -344,6 +415,7 @@ export class Ultraman {
     this.shieldLight = new THREE.PointLight(0x38e8ff, 3.2, 14);
     this.shieldGroup.add(this.shieldLight);
     this.shieldDisk = shieldDisk;
+    this.shieldRim = shieldRim;
     this.shieldInner = shieldInner;
     this.group.add(this.shieldGroup);
 
@@ -977,6 +1049,21 @@ export class Ultraman {
     wrapper.position.y = THREE.MathUtils.lerp(wrapper.position.y, targetY, rate);
     wrapper.rotation.x = THREE.MathUtils.lerp(wrapper.rotation.x, 0, rate);
     wrapper.updateMatrixWorld(true);
+
+    // Subtle red hurt-flash tint on custom GLB materials
+    if (glb.materials) {
+      const hurt = this.hurtTimer > 0;
+      for (const entry of glb.materials) {
+        if (!entry.mat.emissive) continue;
+        if (hurt) {
+          entry.mat.emissive.setHex(0x661212);
+          entry.mat.emissiveIntensity = 1.1;
+        } else if (entry.origEmissive) {
+          entry.mat.emissive.copy(entry.origEmissive);
+          entry.mat.emissiveIntensity = entry.origEmissiveIntensity;
+        }
+      }
+    }
 
     if (!glb.hasRig) return;
 

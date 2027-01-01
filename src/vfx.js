@@ -41,7 +41,48 @@ export class VFXManager {
       depthWrite: false,
     });
 
+    this.heroSlashColors = {
+      small: 0xffb800,
+      smallGlow: 0xfff078,
+      big: 0x00d9ff,
+      bigGlow: 0x6ef6ff,
+    };
+    this.kaijuVfxTheme = {
+      beamCore: 0xfff3c4,
+      beamColor: 0xff4e14,
+      boulderColor: 0x5c4c45,
+      boulderEmissive: 0xff4e14,
+    };
+
     this._buildBeamClashRig();
+  }
+
+  setHeroTheme(heroConfig) {
+    if (!heroConfig) return;
+    if (heroConfig.slashColors) {
+      this.heroSlashColors = { ...heroConfig.slashColors };
+    }
+    if (heroConfig.beamColors) {
+      this.clashOrbOuter.material.color.setHex(heroConfig.beamColors.sheath);
+      this.clashRingA.material.color.setHex(heroConfig.beamColors.flare);
+    }
+  }
+
+  setKaijuTheme(kaijuConfig) {
+    if (!kaijuConfig) return;
+    this.kaijuVfxTheme = {
+      beamCore: kaijuConfig.beamCore ?? 0xfff3c4,
+      beamColor: kaijuConfig.beamColor ?? 0xff4e14,
+      boulderColor: kaijuConfig.boulderColor ?? 0x5c4c45,
+      boulderEmissive: kaijuConfig.boulderEmissive ?? 0xff4e14,
+    };
+    this.kaijuBeamCore.material.color.setHex(this.kaijuVfxTheme.beamCore);
+    this.kaijuBeamSheath.material.color.setHex(this.kaijuVfxTheme.beamColor);
+    this.clashRingB.material.color.setHex(this.kaijuVfxTheme.beamColor);
+    this.fireballCoreMat.color.setHex(this.kaijuVfxTheme.beamCore);
+    this.fireballOuterMat.color.setHex(this.kaijuVfxTheme.beamColor);
+    this.boulderMat.color.setHex(this.kaijuVfxTheme.boulderColor);
+    this.boulderMat.emissive.setHex(this.kaijuVfxTheme.boulderEmissive);
   }
 
   _buildBeamClashRig() {
@@ -286,7 +327,7 @@ export class VFXManager {
     outer.scale.setScalar(1.08);
     group.add(outer);
 
-    const light = new THREE.PointLight(0xff5a14, 3.5, 14);
+    const light = new THREE.PointLight(this.kaijuVfxTheme.beamColor, 3.5, 14);
     group.add(light);
 
     this.scene.add(group);
@@ -386,8 +427,8 @@ export class VFXManager {
       const bladeWrap = new THREE.Group();
       bladeWrap.rotation.z = rollAngle;
 
-      const bladeColor = big ? 0x00d9ff : 0xffb800;
-      const glowColor = big ? 0x6ef6ff : 0xfff078;
+      const bladeColor = big ? this.heroSlashColors.big : this.heroSlashColors.small;
+      const glowColor = big ? this.heroSlashColors.bigGlow : this.heroSlashColors.smallGlow;
 
       // High-contrast solid luminous outer crescent (pops clearly against bright daytime blue sky!)
       const mainBlade = new THREE.Mesh(
