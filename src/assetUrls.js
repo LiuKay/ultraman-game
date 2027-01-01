@@ -156,7 +156,10 @@ export async function fetchAssetArrayBuffer(relPath, options = {}) {
   }
 
   let lastErr;
-  for (const cand of getCandidateAssetUrls(relPath)) {
+  const candidates = options.originOnly
+    ? [{ url: canonicalUrl, label: '源站节点', timeoutMs: 0, idx: -1 }]
+    : getCandidateAssetUrls(relPath);
+  for (const cand of candidates) {
     try {
       const { bytes, contentType } = await download(cand, options);
       if (cand.idx >= 0) rememberMirror(cand.idx);

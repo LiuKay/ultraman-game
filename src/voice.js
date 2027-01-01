@@ -58,6 +58,11 @@ export const VOICE_CLIPS = {
     file: 'audio/voice/12_defeat.mp3',
     text: '别灰心，举起双手再来挑战一次吧！',
   },
+  rest_reminder: {
+    file: 'audio/voice/13_rest_reminder.mp3',
+    text: '小勇士太棒啦！戴拿的能量已经用完，要回光之国充能休息咯。你也休息一下眼睛，喝口水，我们下次再一起守护地球吧！',
+    originOnly: true,
+  },
 };
 
 export class VoiceManager {
@@ -103,7 +108,7 @@ export class VoiceManager {
       const cfg = VOICE_CLIPS[id];
       if (!cfg) return;
       this._prefetchedIds.add(id);
-      fetchAssetArrayBuffer(cfg.file, { mime: 'audio/mpeg' })
+      fetchAssetArrayBuffer(cfg.file, { mime: 'audio/mpeg', originOnly: Boolean(cfg.originOnly) })
         .then(({ buffer }) => {
           if (buffer && buffer.byteLength > 0) {
             this.rawBuffers.set(id, buffer);
@@ -170,7 +175,10 @@ export class VoiceManager {
         if (!raw) {
           const cfg = VOICE_CLIPS[clipId];
           if (!cfg) return null;
-          const { buffer } = await fetchAssetArrayBuffer(cfg.file, { mime: 'audio/mpeg' });
+          const { buffer } = await fetchAssetArrayBuffer(cfg.file, {
+            mime: 'audio/mpeg',
+            originOnly: Boolean(cfg.originOnly),
+          });
           raw = buffer;
           this.rawBuffers.set(clipId, raw);
         }

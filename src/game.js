@@ -52,6 +52,9 @@ for (let i = 0; i < 256; i++) {
   LINEAR_TO_SRGB_LUT[i] = Math.max(0, Math.min(255, Math.round(srgb * 255)));
 }
 
+const REST_GUARD_STORAGE_KEY = 'ultraman-dyna-rest-guard-v1';
+const REST_AUTO_RESET_MS = 10 * 60 * 1000; // Auto-recharge after 10 minutes away
+
 // Detect iPad (including iPadOS 13+ desktop-class Safari on iPad Air M3) & phones for thermal/power tuning
 function isTouchMobileOrTablet() {
   if (typeof navigator === 'undefined') return false;
@@ -161,6 +164,10 @@ export class UltramanGame {
     this._photoCountdownTimer = null;
     this._capturedPhoto = null;
     this.photoSeqMemory = {};
+    this.restGuard = this._loadRestGuard();
+    this._restSaveAccum = 0;
+    this._restOverlayOpen = false;
+    this._parentMathAnswer = null;
     this.photoPoseIndex = 0;
     this._photoStickerImgs = {};
     this._dynaCutoutCanvas = null;
@@ -168,6 +175,7 @@ export class UltramanGame {
     this._projVec = new THREE.Vector3();
 
     this._resetEntities();
+    this._syncRestGuardUI();
     requestAnimationFrame(this._loop);
   }
 
@@ -193,6 +201,22 @@ export class UltramanGame {
       updateToast: document.getElementById('update-toast'),
       updateToastText: document.getElementById('update-toast-text'),
       btnApplyUpdate: document.getElementById('btn-apply-update'),
+      restGuardProgress: document.getElementById('rest-guard-progress'),
+      restGuardPills: Array.from(document.querySelectorAll('#rest-guard-pills .rest-pill')),
+      endRestNotice: document.getElementById('end-rest-notice'),
+      restOverlay: document.getElementById('rest-overlay'),
+      restTitle: document.getElementById('rest-title'),
+      restDesc: document.getElementById('rest-desc'),
+      restSummaryPill: document.getElementById('rest-summary-pill'),
+      btnRestOk: document.getElementById('btn-rest-ok'),
+      btnRestPhoto: document.getElementById('btn-rest-photo'),
+      btnRestReplayVoice: document.getElementById('btn-rest-replay-voice'),
+      restRestingBanner: document.getElementById('rest-resting-banner'),
+      btnParentUnlockToggle: document.getElementById('btn-parent-unlock-toggle'),
+      parentGateBox: document.getElementById('parent-gate-box'),
+      parentGateQuestion: document.getElementById('parent-gate-question'),
+      parentGateOptions: document.getElementById('parent-gate-options'),
+      parentGateMsg: document.getElementById('parent-gate-msg'),
       preloadBarWrap: document.getElementById('preload-bar-wrap'),
       preloadBarFill: document.getElementById('preload-bar-fill'),
       floatingLayer: document.getElementById('floating-layer'),
@@ -495,6 +519,23 @@ export class UltramanGame {
     }
     this.ui.btnRefreshApp?.addEventListener('click', () => this.forceRefreshApp());
     this.ui.btnApplyUpdate?.addEventListener('click', () => this.forceRefreshApp());
+
+    this.ui.restGuardPills.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this._setRestGuardPreset(btn.dataset.preset || 'rounds:3');
+      });
+    });
+    this.ui.btnRestOk?.addEventListener('click', () => this._acceptRestCeremony());
+    this.ui.btnRestPhoto?.addEventListener('click', () => {
+      this._hideRestOverlay();
+      this._openPhotoPreview({ autoCountdown: true });
+    });
+    this.ui.btnRestReplayVoice?.addEventListener('click', () => {
+      this._unlockAudioOnGesture();
+      this.sound.playColorTimerChime();
+      this.voice.play('rest_reminder', true);
+    });
+    this.ui.btnParentUnlockToggle?.addEventListener('click', () => this._openParentMathGate());
   }
 
   _initCameraPreload() {
@@ -622,8 +663,190 @@ export class UltramanGame {
     window.location.replace(nextUrl.href);
   }
 
+  _loadRestGuard() {
+    const fallback = { preset: 'rounds:3', roundsPlayed: 0, playSec: 0, lastActiveAt: Date.now() };
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(REST_GUARD_STORAGE_KEY) || 'null');
+      if (!saved || typeof saved !== 'object') return fallback;
+      const preset = typeof saved.preset === 'string' ? saved.preset : fallback.preset;
+      const lastActiveAt = Number(saved.lastActiveAt) || Date.now();
+      const restedEnough = Date.now() - lastActiveAt >= REST_AUTO_RESET_MS;
+      return {
+        preset,
+        roundsPlayed: restedEnough ? 0 : Math.max(0, Number(saved.roundsPlayed) || 0),
+        playSec: restedEnough ? 0 : Math.max(0, Number(saved.playSec) || 0),
+        lastActiveAt: restedEnough ? Date.now() : lastActiveAt,
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
+  _saveRestGuard() {
+    if (!this.restGuard) return;
+    this.restGuard.lastActiveAt = Date.now();
+    try {
+      window.localStorage.setItem(REST_GUARD_STORAGE_KEY, JSON.stringify(this.restGuard));
+    } catch {
+      // Storage may be restricted in private mode
+    }
+  }
+
+  _parseRestPreset(preset = this.restGuard?.preset || 'rounds:3') {
+    if (!preset || preset === 'off') return { type: 'off', limit: 0 };
+    const [type, raw] = preset.split(':');
+    const limit = Math.max(1, parseInt(raw, 10) || 3);
+    if (type === 'minutes') return { type: 'minutes', limit };
+    return { type: 'rounds', limit };
+  }
+
+  _isRestReminderDue() {
+    const cfg = this._parseRestPreset();
+    if (cfg.type === 'off') return false;
+    if (cfg.type === 'rounds') return (this.restGuard?.roundsPlayed || 0) >= cfg.limit;
+    if (cfg.type === 'minutes') return (this.restGuard?.playSec || 0) >= cfg.limit * 60;
+    return false;
+  }
+
+  _setRestGuardPreset(preset) {
+    this.restGuard.preset = preset;
+    this._saveRestGuard();
+    this._syncRestGuardUI();
+  }
+
+  _syncRestGuardUI() {
+    if (!this.restGuard || !this.ui?.restGuardPills) return;
+    const preset = this.restGuard.preset;
+    this.ui.restGuardPills.forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.preset === preset);
+    });
+    if (!this.ui.restGuardProgress) return;
+    const cfg = this._parseRestPreset(preset);
+    if (cfg.type === 'off') {
+      this.ui.restGuardProgress.textContent = '已关闭（不限时）';
+    } else if (cfg.type === 'rounds') {
+      const done = Math.min(cfg.limit, this.restGuard.roundsPlayed);
+      this.ui.restGuardProgress.textContent = `满 ${cfg.limit} 局提醒 · 本轮 ${done}/${cfg.limit} 局`;
+    } else {
+      const mins = Math.min(cfg.limit, Math.floor(this.restGuard.playSec / 60));
+      this.ui.restGuardProgress.textContent = `满 ${cfg.limit} 分钟提醒 · 本轮 ${mins}/${cfg.limit} 分钟`;
+    }
+  }
+
+  _showRestOverlay({ allowPhoto = false } = {}) {
+    this._cancelPhotoCountdown();
+    this.sound.stopBeam();
+    this._restOverlayOpen = true;
+    this.poseTracker.setPaused(true);
+
+    const rounds = Math.max(1, this.restGuard.roundsPlayed);
+    const mins = Math.max(1, Math.round(this.restGuard.playSec / 60));
+    if (this.ui.restSummaryPill) {
+      this.ui.restSummaryPill.textContent = `本轮已完成 ${rounds} 局守护任务 · 累计活动约 ${mins} 分钟`;
+    }
+    this.ui.btnRestOk?.classList.remove('hidden');
+    this.ui.btnRestPhoto?.classList.toggle('hidden', !(allowPhoto && this.motionEnabled));
+    this.ui.restRestingBanner?.classList.add('hidden');
+    this.ui.parentGateBox?.classList.add('hidden');
+    if (this.ui.parentGateMsg) this.ui.parentGateMsg.textContent = '';
+
+    this.ui.restOverlay?.classList.remove('hidden');
+    this.sound.playColorTimerChime();
+    this.voice.play('rest_reminder', true);
+  }
+
+  _hideRestOverlay() {
+    this._restOverlayOpen = false;
+    this.ui.restOverlay?.classList.add('hidden');
+    this.ui.parentGateBox?.classList.add('hidden');
+  }
+
+  _acceptRestCeremony() {
+    this._unlockAudioOnGesture();
+    this._cancelPhotoCountdown();
+    this.sound.stopBeam();
+    // Shut down camera & pose tracking immediately so the iPad cools down and privacy dot turns off!
+    this.poseTracker.disable();
+    this.motionEnabled = false;
+    this.ultraman.motionPose = null;
+    this._setMotionUI(false);
+
+    this.ui.btnRestOk?.classList.add('hidden');
+    this.ui.btnRestPhoto?.classList.add('hidden');
+    this.ui.restRestingBanner?.classList.remove('hidden');
+    this.sound.playStarEarned();
+  }
+
+  _openParentMathGate(preserveMsg = false) {
+    if (!this.ui.parentGateBox || !this.ui.parentGateOptions || !this.ui.parentGateQuestion) return;
+    this.ui.parentGateBox.classList.remove('hidden');
+    if (!preserveMsg && this.ui.parentGateMsg) this.ui.parentGateMsg.textContent = '';
+
+    const a = 6 + Math.floor(Math.random() * 4); // 6..9
+    const b = 6 + Math.floor(Math.random() * 4); // 6..9
+    const ans = a * b;
+    this._parentMathAnswer = ans;
+    this.ui.parentGateQuestion.textContent = `请家长轻点正确答案解锁下一轮：${a} × ${b} = ?`;
+
+    const choices = new Set([ans]);
+    while (choices.size < 3) {
+      const offset = (Math.floor(Math.random() * 5) + 1) * (Math.random() > 0.5 ? 1 : -1);
+      const wrong = ans + offset;
+      if (wrong > 10 && wrong !== ans) choices.add(wrong);
+    }
+    const shuffled = Array.from(choices).sort(() => Math.random() - 0.5);
+
+    this.ui.parentGateOptions.innerHTML = '';
+    for (const val of shuffled) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'parent-ans-btn';
+      btn.dataset.answer = String(val);
+      btn.textContent = String(val);
+      btn.addEventListener('click', () => this._handleParentMathAnswer(val));
+      this.ui.parentGateOptions.appendChild(btn);
+    }
+  }
+
+  _handleParentMathAnswer(val) {
+    if (val !== this._parentMathAnswer) {
+      this._openParentMathGate(true);
+      if (this.ui.parentGateMsg) {
+        this.ui.parentGateMsg.textContent = '不对哦，请爸爸妈妈来帮忙点一下~';
+      }
+      return;
+    }
+
+    // Parent unlocked! Reset counter for a fresh session.
+    this.restGuard.roundsPlayed = 0;
+    this.restGuard.playSec = 0;
+    this._saveRestGuard();
+    this._syncRestGuardUI();
+    this._hideRestOverlay();
+    this.poseTracker.setPaused(false);
+    this.ui.endRestNotice?.classList.add('hidden');
+    if (this.ui.btnRestart) {
+      this.ui.btnRestart.textContent = '再次变身迎战 (R)';
+    }
+
+    // If camera was shut down during rest acceptance, return cleanly to Start Screen so parent can re-enable camera.
+    if (!this.motionEnabled) {
+      this.mode = 'menu';
+      this.ui.hud.classList.add('hidden');
+      this.ui.endOverlay.classList.add('hidden');
+      this.ui.startOverlay.classList.remove('hidden');
+    } else if (this.mode === 'victory' || this.mode === 'defeat') {
+      this.ui.handsfreeRestart.classList.remove('hidden');
+    }
+    this.sound.playStarEarned();
+  }
+
   async _startWithMotion() {
     this._unlockAudioOnGesture();
+    if (this._isRestReminderDue()) {
+      this._showRestOverlay({ allowPhoto: false });
+      return;
+    }
     this.ui.btnStartMotion.disabled = true;
     this.ui.btnStartMotion.textContent = '正在启动体感识别...';
     this.ui.camStatusMsg.className = 'cam-status-msg';
@@ -695,6 +918,11 @@ export class UltramanGame {
 
   // Step 1 of Arcade Flow: Opening Transformation Ritual!
   startFlow() {
+    this._unlockAudioOnGesture();
+    if (this._isRestReminderDue()) {
+      this._showRestOverlay({ allowPhoto: this.mode === 'victory' && this.motionEnabled });
+      return;
+    }
     if (this.mode === 'menu') {
       this.renderer.setPixelRatio(this.battlePixelRatio);
       this.renderer.shadowMap.enabled = true;
@@ -706,7 +934,6 @@ export class UltramanGame {
         for (const m of mats) m.needsUpdate = true;
       });
     }
-    this._unlockAudioOnGesture();
     this.voice.prefetchRemaining();
     this._resetEntities();
     this.ui.startOverlay.classList.add('hidden');
@@ -1083,6 +1310,11 @@ export class UltramanGame {
     this.ui.wavePrompt.classList.add('hidden');
     this.sound.stopBeam();
 
+    this.restGuard.roundsPlayed += 1;
+    this._saveRestGuard();
+    this._syncRestGuardUI();
+    const restDue = this._isRestReminderDue();
+
     if (victory) {
       this.sound.playExplosion(true);
       this.vfx.spawnExplosion(this.kaiju.getCenterWorld(), 7.8, 0xff7722);
@@ -1113,7 +1345,11 @@ export class UltramanGame {
       this.ui.statCombo.textContent = `${this.stats.maxCombo}`;
       this.ui.statBoulders.textContent = `${this.stats.bouldersSmashed} 块`;
       this.ui.statBeams.textContent = `${this.stats.beamFinishers} 次`;
-      this.ui.handsfreeRestart.classList.toggle('hidden', !this.motionEnabled);
+      this.ui.endRestNotice?.classList.toggle('hidden', !restDue);
+      if (this.ui.btnRestart) {
+        this.ui.btnRestart.textContent = restDue ? '🌙 陪戴拿回光之国充能休息' : '再次变身迎战 (R)';
+      }
+      this.ui.handsfreeRestart.classList.toggle('hidden', !this.motionEnabled || restDue);
       this.ui.btnPhotoCard.classList.toggle('hidden', !this.motionEnabled || !victory);
       if (this.motionEnabled && victory) {
         this._ensurePhotoStickersLoaded();
@@ -1122,6 +1358,14 @@ export class UltramanGame {
       this.endScreenReady = true;
       this.poseTracker.setIdleThrottle(true);
       this.ui.endOverlay.classList.remove('hidden');
+
+      if (restDue && (!victory || !this.motionEnabled)) {
+        setTimeout(() => {
+          if (this.endScreenReady && this._isRestReminderDue() && this.photoStudioMode === 'idle') {
+            this._showRestOverlay({ allowPhoto: false });
+          }
+        }, 1600);
+      }
     }, delay);
   }
 
@@ -1388,11 +1632,15 @@ export class UltramanGame {
     this.poseTracker.setPaused(false);
     this.poseTracker.setIdleThrottle(this.mode === 'victory' || this.mode === 'defeat');
     this.ui.photoPreviewWrap.classList.add('hidden');
+    const restDue = this._isRestReminderDue();
     if (this.motionEnabled) {
-      this.ui.handsfreeRestart.classList.remove('hidden');
+      this.ui.handsfreeRestart.classList.toggle('hidden', restDue);
       if (this.mode === 'victory') {
         this.ui.btnPhotoCard.classList.remove('hidden');
       }
+    }
+    if (restDue) {
+      this._showRestOverlay({ allowPhoto: this.mode === 'victory' && this.motionEnabled });
     }
   }
 
@@ -2013,6 +2261,14 @@ export class UltramanGame {
 
     const dt = Math.min(this.clock.getDelta(), 0.05);
     this.elapsedTime += dt;
+    if (this.mode === 'transform' || this.mode === 'kaiju_intro' || this.mode === 'playing') {
+      this.restGuard.playSec += dt;
+      this._restSaveAccum += dt;
+      if (this._restSaveAccum >= 5) {
+        this._restSaveAccum = 0;
+        this._saveRestGuard();
+      }
+    }
 
     const poseState = this.motionEnabled ? this.poseTracker.update(dt) : null;
     this.arena.update(this.elapsedTime, dt);
@@ -2099,7 +2355,7 @@ export class UltramanGame {
       this.vfx.update(dt, null, {});
       this._syncHUD(poseState);
 
-      if (this.photoStudioMode === 'preview') {
+      if (this.photoStudioMode === 'preview' || this._restOverlayOpen || this._isRestReminderDue()) {
         this.ui.handsfreeFill.style.width = '0%';
       } else if (this.photoStudioMode === 'idle' && this.endScreenReady && this.motionEnabled && poseState?.detected) {
         const pct = Math.round(poseState.handsRaisedProgress * 100);

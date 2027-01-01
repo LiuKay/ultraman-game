@@ -298,6 +298,27 @@ export class SoundEngine {
     osc.stop(now + 0.19);
   }
 
+  // Gentle 3-pulse classic Ultraman Color Timer chime for the eye-care rest ceremony
+  playColorTimerChime() {
+    if (!this._canPlay()) return;
+    const now = this.ctx.currentTime;
+    for (let i = 0; i < 3; i++) {
+      const t = now + i * 0.56;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, t);
+      osc.frequency.exponentialRampToValueAtTime(660, t + 0.18);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.14, t + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.3);
+    }
+  }
+
   playShieldBlock() {
     if (!this._canPlay()) return;
     const now = this.ctx.currentTime;

@@ -1096,6 +1096,282 @@ body {
   flex-wrap: wrap;
 }
 
+/* Eye-Care Rest Guard Controls on Start Screen */
+.rest-guard-bar {
+  margin: 10px auto 4px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(56, 232, 255, 0.06);
+  border: 1px solid rgba(56, 232, 255, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rest-guard-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  flex-wrap: wrap;
+}
+
+.rest-guard-label {
+  font-weight: 800;
+  color: #ffe266;
+}
+
+.rest-guard-progress {
+  color: rgba(215, 240, 255, 0.82);
+}
+
+.rest-guard-pills {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.rest-pill {
+  appearance: none;
+  border: 1px solid rgba(196, 224, 255, 0.24);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.rest-pill:hover {
+  background: rgba(56, 232, 255, 0.16);
+  color: #ffffff;
+}
+
+.rest-pill.active {
+  background: rgba(56, 232, 255, 0.24);
+  border-color: rgba(56, 232, 255, 0.8);
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(56, 232, 255, 0.28);
+}
+
+.end-rest-notice {
+  margin: 0 auto 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffe58f;
+  background: rgba(255, 71, 87, 0.16);
+  border: 1px solid rgba(255, 130, 140, 0.48);
+}
+
+/* Full-Screen Ultraman Color Timer Eye-Care Rest Ceremony */
+.rest-overlay {
+  z-index: 35;
+  background: radial-gradient(circle at center, rgba(10, 16, 38, 0.95), rgba(5, 8, 18, 0.99));
+}
+
+.rest-card {
+  width: min(560px, 100%);
+  background: #0d152b !important;
+  border-color: rgba(255, 110, 125, 0.55);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.8), 0 0 38px rgba(255, 66, 88, 0.28);
+}
+
+.rest-timer-ring {
+  width: 66px;
+  height: 66px;
+  margin: 0 auto 14px;
+  border-radius: 50%;
+  border: 3px solid #ffb3bc;
+  background: radial-gradient(circle, rgba(255, 58, 82, 0.42), rgba(74, 8, 20, 0.9));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 26px rgba(255, 52, 78, 0.85);
+  animation: rest-timer-blink 1.15s ease-in-out infinite alternate;
+}
+
+.rest-timer-core {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #ffffff, #ff475e 58%, #9e001b);
+}
+
+@keyframes rest-timer-blink {
+  from {
+    opacity: 1;
+    transform: scale(1.06);
+    box-shadow: 0 0 30px rgba(255, 52, 78, 0.95);
+  }
+  to {
+    opacity: 0.42;
+    transform: scale(0.94);
+    box-shadow: 0 0 12px rgba(255, 52, 78, 0.35);
+  }
+}
+
+.rest-hero-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  text-align: left;
+  margin-bottom: 18px;
+}
+
+.rest-hero-img {
+  width: 112px;
+  height: auto;
+  flex-shrink: 0;
+  filter: drop-shadow(0 8px 18px rgba(56, 232, 255, 0.35));
+}
+
+.rest-hero-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.rest-eyebrow {
+  color: #ff9aa6;
+  margin-bottom: 6px;
+}
+
+.rest-title {
+  font-size: clamp(21px, 3.6vw, 28px);
+  font-weight: 900;
+  color: #ffffff;
+  margin-bottom: 8px;
+}
+
+.rest-desc {
+  font-size: 13px;
+  line-height: 1.65;
+  color: rgba(226, 238, 255, 0.88);
+  margin-bottom: 10px;
+}
+
+.rest-summary-pill {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffe266;
+  background: rgba(255, 226, 102, 0.12);
+  border: 1px solid rgba(255, 226, 102, 0.35);
+}
+
+.rest-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.primary-btn.rest-ok-btn {
+  background: linear-gradient(135deg, #0088ff, #16c784);
+  box-shadow: 0 8px 24px rgba(22, 199, 132, 0.42);
+}
+
+.rest-voice-btn {
+  flex: none;
+  padding: 6px 14px;
+}
+
+.rest-resting-banner {
+  margin-top: 14px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #7df6ff;
+  background: rgba(56, 232, 255, 0.12);
+  border: 1px solid rgba(56, 232, 255, 0.38);
+}
+
+.parent-unlock-area {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.parent-link-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: rgba(215, 228, 248, 0.62);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 10px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.parent-link-btn:hover {
+  color: #ffffff;
+}
+
+.parent-gate-box {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(196, 224, 255, 0.22);
+}
+
+.parent-gate-question {
+  font-size: 13px;
+  font-weight: 800;
+  color: #ffffff;
+  margin-bottom: 10px;
+}
+
+.parent-gate-options {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+
+.parent-ans-btn {
+  appearance: none;
+  min-width: 64px;
+  padding: 8px 16px;
+  border-radius: 6px;
+  border: 1px solid rgba(56, 232, 255, 0.45);
+  background: rgba(56, 232, 255, 0.12);
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.parent-ans-btn:hover {
+  background: rgba(56, 232, 255, 0.28);
+}
+
+.parent-gate-msg {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #ff8e9b;
+  min-height: 16px;
+}
+
+@media (max-width: 560px) {
+  .rest-hero-row {
+    flex-direction: column;
+    text-align: center;
+  }
+  .rest-hero-img {
+    width: 88px;
+  }
+}
+
 .app-version-tag {
   font-size: 11px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;

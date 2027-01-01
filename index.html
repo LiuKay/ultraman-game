@@ -195,6 +195,19 @@
       </div>
       <div class="cam-status-msg" id="cam-status-msg">仅在浏览器本地识别上半身动作，画面不上传服务器</div>
       <div id="offline-status" role="status"></div>
+      <div class="rest-guard-bar" id="rest-guard-bar">
+        <div class="rest-guard-head">
+          <span class="rest-guard-label">🛡️ 护眼提醒</span>
+          <span class="rest-guard-progress" id="rest-guard-progress">满 3 局提醒 · 已玩 0/3 局</span>
+        </div>
+        <div class="rest-guard-pills" id="rest-guard-pills" role="group" aria-label="护眼防沉迷提醒设置">
+          <button type="button" class="rest-pill" data-preset="off">关闭</button>
+          <button type="button" class="rest-pill" data-preset="rounds:2">2 局</button>
+          <button type="button" class="rest-pill active" data-preset="rounds:3">3 局</button>
+          <button type="button" class="rest-pill" data-preset="minutes:10">10 分钟</button>
+          <button type="button" class="rest-pill" data-preset="minutes:15">15 分钟</button>
+        </div>
+      </div>
       <div class="app-version-row">
         <span id="app-version-tag" class="app-version-tag"></span>
         <button id="btn-refresh-app" class="version-refresh-btn" type="button" title="保留本机 AI 模型缓存，仅刷新游戏到最新版本">🔄 检查更新</button>
@@ -251,6 +264,9 @@
         </div>
       </div>
 
+      <div class="end-rest-notice hidden" id="end-rest-notice">
+        🔋 戴拿彩色计时器开始闪烁啦！拍完合影就陪戴拿回光之国充能休息吧～
+      </div>
       <div class="end-actions">
         <button id="btn-restart" class="primary-btn" type="button">再次变身迎战 (R)</button>
         <button id="btn-photo-card" class="secondary-btn hidden" type="button">📸 5秒倒计时 · 拍勇士合影卡</button>
@@ -259,6 +275,45 @@
         <div class="handsfree-label">🙌 或保持 <strong>双手高举</strong> 免手触再来一局</div>
         <div class="handsfree-track">
           <div class="handsfree-fill" id="handsfree-fill"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Ultraman Color Timer Eye-Care Rest Ceremony Overlay -->
+  <div id="rest-overlay" class="overlay rest-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="rest-title">
+    <div class="overlay-card rest-card">
+      <div class="rest-timer-ring" aria-hidden="true">
+        <span class="rest-timer-core"></span>
+      </div>
+      <div class="rest-hero-row">
+        <img class="rest-hero-img" src="./images/dyna-poses/hero.webp" alt="戴拿奥特曼点赞" />
+        <div class="rest-hero-copy">
+          <div class="eyebrow rest-eyebrow">COLOR TIMER · 光之国充能时间</div>
+          <h2 class="rest-title" id="rest-title">戴拿要回光之国充能啦！</h2>
+          <p class="rest-desc" id="rest-desc">
+            小勇士太棒啦！戴拿的能量已经用完，需要回光之国充电休息。你也放松一下眼睛、喝口水，我们下次再一起守护地球吧！
+          </p>
+          <div class="rest-summary-pill" id="rest-summary-pill">本轮已完成 3 局守护任务</div>
+        </div>
+      </div>
+
+      <div class="rest-actions">
+        <button id="btn-rest-ok" class="primary-btn rest-ok-btn" type="button">🌟 好的，我和戴拿一起休息！</button>
+        <button id="btn-rest-photo" class="secondary-btn hidden" type="button">📸 先拍张勇士合影再休息</button>
+        <button id="btn-rest-replay-voice" class="mini-btn rest-voice-btn" type="button">🔊 再听一遍戴拿的话</button>
+      </div>
+
+      <div class="rest-resting-banner hidden" id="rest-resting-banner">
+        ✨ 摄像头已关闭 · 戴拿正在光之国安心充能，小朋友好好休息眼睛吧～
+      </div>
+
+      <div class="parent-unlock-area">
+        <button id="btn-parent-unlock-toggle" class="parent-link-btn" type="button">🔒 家长解锁 · 再玩一轮</button>
+        <div id="parent-gate-box" class="parent-gate-box hidden">
+          <div class="parent-gate-question" id="parent-gate-question">请家长轻点正确答案解锁：7 × 8 = ?</div>
+          <div class="parent-gate-options" id="parent-gate-options"></div>
+          <div class="parent-gate-msg" id="parent-gate-msg"></div>
         </div>
       </div>
     </div>
