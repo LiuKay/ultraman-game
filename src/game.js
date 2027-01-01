@@ -159,6 +159,7 @@ export class UltramanGame {
     this.photoStudioMode = 'idle'; // idle | preview | captured
     this.photoCountdownSec = 0;
     this._photoCountdownTimer = null;
+    this._capturedPhoto = null;
     this.photoSeqMemory = {};
     this.photoPoseIndex = 0;
     this._photoStickerImgs = {};
@@ -210,6 +211,7 @@ export class UltramanGame {
       btnSnapPhoto: document.getElementById('btn-snap-photo'),
       btnCountdownPhoto: document.getElementById('btn-countdown-photo'),
       btnSwitchPose: document.getElementById('btn-switch-pose'),
+      btnSavePhoto: document.getElementById('btn-save-photo'),
       btnRetakePhoto: document.getElementById('btn-retake-photo'),
       btnClosePhoto: document.getElementById('btn-close-photo'),
       photoDownloadLink: document.getElementById('photo-download-link'),
@@ -421,6 +423,7 @@ export class UltramanGame {
     this.ui.btnSnapPhoto.addEventListener('click', () => this._snapHeroPhoto());
     this.ui.btnCountdownPhoto?.addEventListener('click', () => this._startPhotoCountdown(5));
     this.ui.btnSwitchPose.addEventListener('click', () => this._cyclePhotoPose());
+    this.ui.btnSavePhoto?.addEventListener('click', () => this._saveCapturedPhoto());
     this.ui.btnRetakePhoto.addEventListener('click', () => this._openPhotoPreview({ autoCountdown: false }));
     this.ui.btnClosePhoto.addEventListener('click', () => this._closePhotoStudio());
 
@@ -1365,7 +1368,7 @@ export class UltramanGame {
     this.ui.btnCountdownPhoto?.classList.remove('hidden');
     this.ui.btnSwitchPose.classList.remove('hidden');
     this.ui.btnSwitchPose.textContent = `🦸 ${pose.label}`;
-    this.ui.photoDownloadLink.classList.add('hidden');
+    this.ui.btnSavePhoto?.classList.add('hidden');
     this.ui.btnRetakePhoto.classList.add('hidden');
     this.ui.btnPhotoCard.classList.add('hidden');
     this.ui.handsfreeRestart.classList.add('hidden');
@@ -1489,12 +1492,81 @@ export class UltramanGame {
     return true;
   }
 
+  _dataUrlToPngFile(dataUrl, filename) {
+    try {
+      const commaIdx = dataUrl.indexOf(',');
+      if (commaIdx < 0) return null;
+      const bin = atob(dataUrl.slice(commaIdx + 1));
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) {
+        bytes[i] = bin.charCodeAt(i);
+      }
+      const blob = new Blob([bytes], { type: 'image/png' });
+      if (typeof File === 'function') {
+        return new File([blob], filename, { type: 'image/png' });
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  _canSharePhotoFile(file) {
+    if (!file || typeof navigator === 'undefined') return false;
+    if (typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function') return false;
+    try {
+      return navigator.canShare({ files: [file] });
+    } catch {
+      return false;
+    }
+  }
+
+  _triggerDirectPhotoDownload() {
+    const link = this.ui.photoDownloadLink;
+    if (!link || !this._capturedPhoto) return;
+    link.href = this._capturedPhoto.dataUrl;
+    link.download = this._capturedPhoto.filename;
+    link.click();
+  }
+
+  async _saveCapturedPhoto() {
+    const photo = this._capturedPhoto;
+    if (!photo) return;
+
+    // On iPad / iPhone / touch devices supporting Web Share Level 2, invoke native share sheet
+    // synchronously inside the click gesture so users can tap "存储图像" straight into Photos!
+    if (this.isTouchDevice && this._canSharePhotoFile(photo.file)) {
+      try {
+        await navigator.share({
+          files: [photo.file],
+          title: '光之小勇士 · 戴拿奥特曼合影',
+        });
+        this.ui.photoStudioStatus.textContent = '✅ 已调起系统分享/相册保存！也可点「重新拍照」再拍一张';
+        return;
+      } catch (err) {
+        if (err?.name === 'AbortError') {
+          this.ui.photoStudioStatus.textContent = '📷 已取消分享，可再次点「存到相册」或长按照片保存';
+          return;
+        }
+        // Fallback to direct download if Web Share rejects unexpectedly
+      }
+    }
+
+    this._triggerDirectPhotoDownload();
+    this.ui.photoStudioStatus.textContent = this.isTouchDevice
+      ? '⬇ 已开始下载照片（也可长按上方合影 →「存储到照片」直接进相册）'
+      : `⬇ 已开始保存 ${photo.filename}！`;
+  }
+
   _snapHeroPhoto() {
     this._cancelPhotoCountdown();
     if (!this._renderPhotoFrame()) return;
 
     const filename = this._nextPhotoFilename();
     const dataUrl = this.ui.photoLiveCanvas.toDataURL('image/png');
+    const file = this._dataUrlToPngFile(dataUrl, filename);
+    const useAlbumShare = this.isTouchDevice && this._canSharePhotoFile(file);
+    this._capturedPhoto = { dataUrl, file, filename };
 
     // Brief camera shutter flash
     this.ui.photoShutterFlash.classList.add('flash');
@@ -1516,9 +1588,14 @@ export class UltramanGame {
     this.ui.btnSnapPhoto.classList.add('hidden');
     this.ui.btnCountdownPhoto?.classList.add('hidden');
     this.ui.btnSwitchPose.classList.add('hidden');
-    this.ui.photoDownloadLink.classList.remove('hidden');
+    if (this.ui.btnSavePhoto) {
+      this.ui.btnSavePhoto.textContent = useAlbumShare ? '📲 存到相册 / 分享' : '⬇ 保存照片';
+      this.ui.btnSavePhoto.classList.remove('hidden');
+    }
     this.ui.btnRetakePhoto.classList.remove('hidden');
-    this.ui.photoStudioStatus.textContent = '✨ 拍照成功！点下方保存照片，或点「重新拍照」再拍一张';
+    this.ui.photoStudioStatus.textContent = useAlbumShare
+      ? '✨ 拍照成功！点「存到相册 / 分享」→ 选「存储图像」直接存进相册（也可长按照片保存）'
+      : '✨ 拍照成功！点下方保存照片，或点「重新拍照」再拍一张';
     this.sound.playShutter();
     this.sound.playStarEarned();
   }

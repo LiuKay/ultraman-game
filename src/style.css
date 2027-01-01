@@ -510,6 +510,13 @@ body {
   height: auto;
 }
 
+/* Allow native iPad/iOS long-press "Save to Photos" on captured hero photos */
+#photo-preview-img {
+  -webkit-touch-callout: default;
+  -webkit-user-select: auto;
+  user-select: auto;
+}
+
 .photo-shutter-flash {
   position: absolute;
   inset: 0;
