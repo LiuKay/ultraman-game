@@ -47,6 +47,7 @@ export class Ultraman {
     this.scene = scene;
     this.group = new THREE.Group();
     this.heroConfig = initialHeroConfig;
+    this.loadedHeroConfig = null;
     this._heroLoadSeq = 0;
     this._glbCache = new Map();
 
@@ -141,6 +142,7 @@ export class Ultraman {
       if (cached.wrapper.parent !== this.group) {
         this.group.add(cached.wrapper);
       }
+      this.loadedHeroConfig = cfg;
       this.proceduralRoot.visible = false;
       return cached;
     }
@@ -169,12 +171,22 @@ export class Ultraman {
         this.group.remove(this.customGLB.wrapper);
       }
       this.customGLB = loaded;
+      this.loadedHeroConfig = cfg;
       this.group.add(loaded.wrapper);
       this.proceduralRoot.visible = false;
       return loaded;
     } catch (err) {
-      if (seq === this._heroLoadSeq && !this.customGLB) {
-        this._ensureProceduralModel();
+      if (seq === this._heroLoadSeq) {
+        if (this.customGLB && this.loadedHeroConfig) {
+          this.heroConfig = this.loadedHeroConfig;
+          this.applyHeroVisualTheme(this.heroConfig);
+        } else {
+          this._ensureProceduralModel();
+          this.proceduralRoot.visible = true;
+          this.heroConfig = getHeroById('dyna_flash');
+          this.loadedHeroConfig = this.heroConfig;
+          this.applyHeroVisualTheme(this.heroConfig);
+        }
       }
       throw err;
     }
@@ -202,6 +214,7 @@ export class Ultraman {
         id: 'custom_glb',
         useStickerPoses: false,
       };
+      this.loadedHeroConfig = this.heroConfig;
       return loaded;
     } finally {
       URL.revokeObjectURL(objectUrl);

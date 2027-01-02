@@ -400,6 +400,7 @@ export class VoiceManager {
       // fall through to TTS
     }
 
+    if (this.muted || token !== this._playToken) return;
     this._speakTTS(cfg.text, finish);
   }
 

@@ -13,6 +13,7 @@ function findBoneByPatterns(bones, patterns) {
 
 const _qDelta = new THREE.Quaternion();
 const _qDesiredWorld = new THREE.Quaternion();
+const _qWrapperWorld = new THREE.Quaternion();
 const _qParentWorld = new THREE.Quaternion();
 const _qParentInv = new THREE.Quaternion();
 const _qTargetLocal = new THREE.Quaternion();
@@ -436,13 +437,12 @@ export function rotateRigBone(glb, key, rx, ry, rz, alpha) {
   const restW = glb.restWorldQuats[key];
   if (!bone || !restW || !bone.parent) return;
 
-  const wrapperW = new THREE.Quaternion();
-  glb.wrapper.getWorldQuaternion(wrapperW);
+  glb.wrapper.getWorldQuaternion(_qWrapperWorld);
 
   _euler.set(rx, ry, rz, 'YXZ');
   _qDelta.setFromEuler(_euler);
 
-  _qDesiredWorld.copy(wrapperW).multiply(_qDelta).multiply(restW);
+  _qDesiredWorld.copy(_qWrapperWorld).multiply(_qDelta).multiply(restW);
 
   bone.parent.updateMatrixWorld(true);
   bone.parent.getWorldQuaternion(_qParentWorld);
@@ -458,12 +458,11 @@ export function rotateRigBone(glb, key, rx, ry, rz, alpha) {
  */
 export function rotateDirectBone(glb, bone, restW, rx, ry, rz, alpha) {
   if (!bone || !restW || !bone.parent) return;
-  const wrapperW = new THREE.Quaternion();
-  glb.wrapper.getWorldQuaternion(wrapperW);
+  glb.wrapper.getWorldQuaternion(_qWrapperWorld);
 
   _euler.set(rx, ry, rz, 'YXZ');
   _qDelta.setFromEuler(_euler);
-  _qDesiredWorld.copy(wrapperW).multiply(_qDelta).multiply(restW);
+  _qDesiredWorld.copy(_qWrapperWorld).multiply(_qDelta).multiply(restW);
 
   bone.parent.updateMatrixWorld(true);
   bone.parent.getWorldQuaternion(_qParentWorld);
@@ -494,10 +493,9 @@ export function aimRigLimb(glb, key, dx, dy, dz, alpha, twistRad = 0) {
     _qDelta.premultiply(_qTwist);
   }
 
-  const wrapperW = new THREE.Quaternion();
-  glb.wrapper.getWorldQuaternion(wrapperW);
+  glb.wrapper.getWorldQuaternion(_qWrapperWorld);
 
-  _qDesiredWorld.copy(wrapperW).multiply(_qDelta).multiply(restW);
+  _qDesiredWorld.copy(_qWrapperWorld).multiply(_qDelta).multiply(restW);
 
   bone.parent.updateMatrixWorld(true);
   bone.parent.getWorldQuaternion(_qParentWorld);
@@ -513,7 +511,7 @@ export function aimRigLimb(glb, key, dx, dy, dz, alpha, twistRad = 0) {
     for (const fBone of followers) {
       const fRestW = glb.followerRestQuats?.get(fBone);
       if (!fRestW || !fBone.parent) continue;
-      _qDesiredWorld.copy(wrapperW).multiply(_qDelta).multiply(fRestW);
+      _qDesiredWorld.copy(_qWrapperWorld).multiply(_qDelta).multiply(fRestW);
       fBone.parent.updateMatrixWorld(true);
       fBone.parent.getWorldQuaternion(_qParentWorld);
       _qParentInv.copy(_qParentWorld).invert();

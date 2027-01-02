@@ -17,6 +17,67 @@ export class VFXManager {
     this.sphereGeo = new THREE.SphereGeometry(1, 14, 12);
     this.ringGeo = new THREE.RingGeometry(0.75, 1.0, 40);
     this.boulderGeo = new THREE.DodecahedronGeometry(1.55, 0);
+    this.boulderReticleGeo = new THREE.RingGeometry(1.95, 2.3, 28);
+    this.oscOuterGeo = new THREE.TorusGeometry(1.75, 0.24, 10, 32);
+    this.oscInnerGeo = new THREE.TorusGeometry(1.12, 0.16, 8, 28);
+    this.oscReticleGeo = new THREE.RingGeometry(2.15, 2.45, 28);
+
+    this.oscOuterMat = new THREE.MeshBasicMaterial({
+      color: 0xff8c1a,
+      transparent: true,
+      opacity: 0.94,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.oscInnerMat = new THREE.MeshBasicMaterial({
+      color: 0xfff3a8,
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.oscCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xffe466,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    this.slashSmallMat = new THREE.MeshBasicMaterial({
+      color: 0xffb800,
+      transparent: true,
+      opacity: 0.94,
+      side: THREE.DoubleSide,
+    });
+    this.slashSmallGlowMat = new THREE.MeshBasicMaterial({
+      color: 0xfff078,
+      transparent: true,
+      opacity: 0.52,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.slashBigMat = new THREE.MeshBasicMaterial({
+      color: 0x00d9ff,
+      transparent: true,
+      opacity: 0.94,
+      side: THREE.DoubleSide,
+    });
+    this.slashBigGlowMat = new THREE.MeshBasicMaterial({
+      color: 0x6ef6ff,
+      transparent: true,
+      opacity: 0.52,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.slashCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.96,
+      side: THREE.DoubleSide,
+    });
 
     this.fireballCoreMat = new THREE.MeshBasicMaterial({ color: 0xfff0b3 });
     this.fireballOuterMat = new THREE.MeshBasicMaterial({
@@ -63,6 +124,10 @@ export class VFXManager {
     if (!heroConfig) return;
     if (heroConfig.slashColors) {
       this.heroSlashColors = { ...heroConfig.slashColors };
+      this.slashSmallMat.color.setHex(this.heroSlashColors.small);
+      this.slashSmallGlowMat.color.setHex(this.heroSlashColors.smallGlow);
+      this.slashBigMat.color.setHex(this.heroSlashColors.big);
+      this.slashBigGlowMat.color.setHex(this.heroSlashColors.bigGlow);
     }
     if (heroConfig.beamColors) {
       this.clashOrbOuter.material.color.setHex(heroConfig.beamColors.sheath);
@@ -334,12 +399,24 @@ export class VFXManager {
   }
 
   clear() {
-    for (const p of this.particles) this.scene.remove(p.mesh);
-    for (const s of this.shockwaves) this.scene.remove(s.mesh);
+    for (const p of this.particles) {
+      this.scene.remove(p.mesh);
+      p.mesh.material.dispose();
+    }
+    for (const s of this.shockwaves) {
+      this.scene.remove(s.mesh);
+      s.mesh.material.dispose();
+    }
     for (const f of this.fireballs) this.scene.remove(f.group);
-    for (const e of this.explosions) this.scene.remove(e.mesh);
+    for (const e of this.explosions) {
+      this.scene.remove(e.mesh);
+      e.mesh.material.dispose();
+    }
     for (const pw of this.punchWaves) this.scene.remove(pw.group);
-    for (const hr of this.healRings) this.scene.remove(hr.mesh);
+    for (const hr of this.healRings) {
+      this.scene.remove(hr.mesh);
+      hr.mesh.material.dispose();
+    }
     for (const b of this.boulders) this.scene.remove(b.group);
     for (const ow of this.oscillatoryWaves) this.scene.remove(ow.group);
     this.particles.length = 0;
@@ -492,7 +569,7 @@ export class VFXManager {
     group.add(rock);
 
     // Bright rotating golden target crosshair ring so kids instantly know to SMASH IT!
-    const reticle = new THREE.Mesh(new THREE.RingGeometry(1.95, 2.3, 28), this.reticleMat);
+    const reticle = new THREE.Mesh(this.boulderReticleGeo, this.reticleMat);
     group.add(reticle);
 
     const dir = new THREE.Vector3().subVectors(targetPos, origin).normalize();
@@ -515,38 +592,11 @@ export class VFXManager {
     group.position.copy(origin);
     group.lookAt(targetPos);
 
-    const outerRing = new THREE.Mesh(
-      new THREE.TorusGeometry(1.75, 0.24, 10, 32),
-      new THREE.MeshBasicMaterial({
-        color: 0xff8c1a,
-        transparent: true,
-        opacity: 0.94,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    const innerRing = new THREE.Mesh(
-      new THREE.TorusGeometry(1.12, 0.16, 8, 28),
-      new THREE.MeshBasicMaterial({
-        color: 0xfff3a8,
-        transparent: true,
-        opacity: 0.98,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    const core = new THREE.Mesh(
-      this.sphereGeo,
-      new THREE.MeshBasicMaterial({
-        color: 0xffe466,
-        transparent: true,
-        opacity: 0.85,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
+    const outerRing = new THREE.Mesh(this.oscOuterGeo, this.oscOuterMat);
+    const innerRing = new THREE.Mesh(this.oscInnerGeo, this.oscInnerMat);
+    const core = new THREE.Mesh(this.sphereGeo, this.oscCoreMat);
     core.scale.setScalar(0.55);
-    const reticle = new THREE.Mesh(new THREE.RingGeometry(2.15, 2.45, 28), this.reticleMat);
+    const reticle = new THREE.Mesh(this.oscReticleGeo, this.reticleMat);
     const light = new THREE.PointLight(0xffa424, 4.5, 16);
     group.add(outerRing, innerRing, core, reticle, light);
 
@@ -624,30 +674,17 @@ export class VFXManager {
       const bladeWrap = new THREE.Group();
       bladeWrap.rotation.z = rollAngle;
 
-      const bladeColor = big ? this.heroSlashColors.big : this.heroSlashColors.small;
-      const glowColor = big ? this.heroSlashColors.bigGlow : this.heroSlashColors.smallGlow;
-
       // High-contrast solid luminous outer crescent (pops clearly against bright daytime blue sky!)
       const mainBlade = new THREE.Mesh(
         big ? this._crescentBigGeo : this._crescentSmallGeo,
-        new THREE.MeshBasicMaterial({
-          color: bladeColor,
-          transparent: true,
-          opacity: 0.94,
-          side: THREE.DoubleSide,
-        })
+        big ? this.slashBigMat : this.slashSmallMat
       );
       bladeWrap.add(mainBlade);
 
       // Razor-white inner cutting edge
       const coreBlade = new THREE.Mesh(
         big ? this._crescentBigCoreGeo : this._crescentSmallCoreGeo,
-        new THREE.MeshBasicMaterial({
-          color: 0xffffff,
-          transparent: true,
-          opacity: 0.96,
-          side: THREE.DoubleSide,
-        })
+        this.slashCoreMat
       );
       coreBlade.position.z = 0.08;
       bladeWrap.add(coreBlade);
@@ -655,14 +692,7 @@ export class VFXManager {
       // Soft additive luminous aura halo wrapping the crescent blade
       const auraBlade = new THREE.Mesh(
         big ? this._crescentBigGeo : this._crescentSmallGeo,
-        new THREE.MeshBasicMaterial({
-          color: glowColor,
-          transparent: true,
-          opacity: 0.52,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-        })
+        big ? this.slashBigGlowMat : this.slashSmallGlowMat
       );
       auraBlade.scale.set(1.16, 1.35, 1.12);
       bladeWrap.add(auraBlade);

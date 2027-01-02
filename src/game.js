@@ -91,6 +91,9 @@ export class UltramanGame {
     this.voice.onSpeakingChange = (speaking) => this.bgm.setDucked(speaking);
     this._victoryBgmTimer = null;
     this._victoryBgmReady = false;
+    this._endVoiceTimer = null;
+    this._endOverlayTimer = null;
+    this._endRestTimer = null;
 
     this.mode = 'menu';
     this._lastMenuFrame = -Infinity;
@@ -225,6 +228,7 @@ export class UltramanGame {
     this.voice.prefetchKaijuClips(this.kaijuConfig.id);
     this._enterMenuShowcase('hero', { resetEntities: false, flash: true });
     const initialHeroId = this.heroConfig.id;
+    const initialKaijuId = this.kaijuConfig.id;
     if (!this.ultraman.customGLB) {
       this._setPreviewLoading(true, `✨ 正在召唤 ${this.heroConfig.shortName}...`);
     }
@@ -235,9 +239,24 @@ export class UltramanGame {
       if (this.ui.rosterPicker && this.heroConfig.id === initialHeroId) {
         this.ui.rosterPicker.dataset.loadedHero = initialHeroId;
       }
-    }).catch?.(() => {}).finally?.(() => {
+    }).catch?.(() => {
+      if (this.heroConfig.id === initialHeroId && this.ultraman.heroConfig) {
+        this.heroConfig = this.ultraman.heroConfig;
+        this.vfx.setHeroTheme(this.heroConfig);
+        this._syncRosterTexts();
+      }
+    }).finally?.(() => {
       if (this.heroConfig.id === initialHeroId) {
         this._setPreviewLoading(false);
+      }
+    });
+    this.kaiju.defaultModelReady?.then?.(() => {
+      if (this.kaijuConfig.id === initialKaijuId && this.kaiju.kaijuConfig && this.kaiju.kaijuConfig.id !== initialKaijuId) {
+        this.kaijuConfig = this.kaiju.kaijuConfig;
+        this.vfx.setKaijuTheme(this.kaijuConfig);
+        this._syncRosterTexts();
+      } else if (this.ui.rosterPicker && this.kaijuConfig.id === initialKaijuId) {
+        this.ui.rosterPicker.dataset.loadedKaiju = initialKaijuId;
       }
     });
     requestAnimationFrame(this._loop);
@@ -410,6 +429,22 @@ export class UltramanGame {
     if (this._victoryBgmTimer) {
       clearTimeout(this._victoryBgmTimer);
       this._victoryBgmTimer = null;
+    }
+  }
+
+  _clearEndTimers() {
+    this._clearVictoryBgmTimer();
+    if (this._endVoiceTimer) {
+      clearTimeout(this._endVoiceTimer);
+      this._endVoiceTimer = null;
+    }
+    if (this._endOverlayTimer) {
+      clearTimeout(this._endOverlayTimer);
+      this._endOverlayTimer = null;
+    }
+    if (this._endRestTimer) {
+      clearTimeout(this._endRestTimer);
+      this._endRestTimer = null;
     }
   }
 
@@ -732,6 +767,10 @@ export class UltramanGame {
       const muted = this.sound.toggleMute();
       this.voice.setMuted(muted);
       this.bgm.setMuted(muted);
+      if (muted) {
+        if (this.mode === 'hero_entrance') this._heroEntranceVoiceDone = true;
+        if (this.mode === 'kaiju_intro') this._kaijuIntroVoiceDone = true;
+      }
       this.ui.btnMute.textContent = muted ? '🔇 静音' : '🔊 声音';
       this._syncBgmButtonUI();
     });
@@ -864,6 +903,16 @@ export class UltramanGame {
     if (this.ui.restDesc) {
       this.ui.restDesc.textContent = `小勇士太棒啦！${h.cnName}的能量已经用完，要回光之国充能休息哦。你也休息一下眼睛、喝口水，我们下次再一起守护地球吧！`;
     }
+    if (this.ui.btnRestOk) {
+      this.ui.btnRestOk.textContent = `🌟 好的，我和${h.shortName}一起休息！`;
+    }
+    if (this.ui.btnRestReplayVoice) {
+      this.ui.btnRestReplayVoice.textContent = '🔊 再听一遍奥特曼的话';
+    }
+    if (this.ui.restRestingBanner) {
+      this.ui.restRestingBanner.textContent = `✨ 摄像头已关闭 · ${h.cnName}正在光之国安心充能，小朋友好好休息眼睛吧～`;
+    }
+    this.poseTracker?.setBeamLabel?.(h.beamName);
     this._syncMenuPreviewUI();
   }
 
@@ -1292,7 +1341,6 @@ export class UltramanGame {
     if (!next) return;
     this.heroConfig = next;
     this.photoPoseIndex = 0;
-    saveRosterSelection(this.heroConfig.id, this.kaijuConfig.id);
     this.vfx.setHeroTheme(next);
     this.voice.prefetchHeroClips(next.id);
     this._syncRosterTexts();
@@ -1317,6 +1365,7 @@ export class UltramanGame {
         }
       });
       if (this.heroConfig.id === next.id) {
+        saveRosterSelection(this.heroConfig.id, this.kaijuConfig.id);
         this._setPreviewLoading(false);
         if (!alreadyCached && this.mode === 'menu' && this.menuPreviewTarget === 'hero') {
           this.menuSwitchFlashTimer = 1.0;
@@ -1332,10 +1381,14 @@ export class UltramanGame {
     } catch {
       if (this.heroConfig.id === next.id) {
         this._setPreviewLoading(false);
+        const fallbackHero = this.ultraman.heroConfig || getHeroById('dyna_flash');
+        this.heroConfig = fallbackHero;
+        this.vfx.setHeroTheme(fallbackHero);
+        this._syncRosterTexts();
         if (this.ui.camStatusMsg) {
           this._rosterStatusUntil = Date.now() + 5000;
           this.ui.camStatusMsg.className = 'cam-status-msg error';
-          this.ui.camStatusMsg.textContent = `⚠️ ${next.shortName} 模型加载失败，请检查网络后重试`;
+          this.ui.camStatusMsg.textContent = `⚠️ ${next.shortName} 模型加载失败，已保留 ${fallbackHero.shortName}`;
         }
       }
     }
@@ -1345,7 +1398,6 @@ export class UltramanGame {
     const next = getKaijuById(kaijuId);
     if (!next) return;
     this.kaijuConfig = next;
-    saveRosterSelection(this.heroConfig.id, this.kaijuConfig.id);
     this.vfx.setKaijuTheme(next);
     this.voice.prefetchKaijuClips(next.id);
     this._syncRosterTexts();
@@ -1372,6 +1424,7 @@ export class UltramanGame {
         }
       });
       if (this.kaijuConfig.id === next.id) {
+        saveRosterSelection(this.heroConfig.id, this.kaijuConfig.id);
         this._setPreviewLoading(false);
         if (needsDownload && this.mode === 'menu' && this.menuPreviewTarget === 'kaiju') {
           this.menuSwitchFlashTimer = 1.0;
@@ -1387,10 +1440,14 @@ export class UltramanGame {
     } catch {
       if (this.kaijuConfig.id === next.id) {
         this._setPreviewLoading(false);
+        const fallbackKaiju = this.kaiju.kaijuConfig || getKaijuById('vulcan_classic');
+        this.kaijuConfig = fallbackKaiju;
+        this.vfx.setKaijuTheme(fallbackKaiju);
+        this._syncRosterTexts();
         if (this.ui.camStatusMsg) {
           this._rosterStatusUntil = Date.now() + 5000;
           this.ui.camStatusMsg.className = 'cam-status-msg error';
-          this.ui.camStatusMsg.textContent = `⚠️ ${next.shortName} 模型加载失败，已使用经典熔岩巨兽`;
+          this.ui.camStatusMsg.textContent = `⚠️ ${next.shortName} 模型加载失败，已保留 ${fallbackKaiju.shortName}`;
         }
       }
     }
@@ -1400,7 +1457,7 @@ export class UltramanGame {
     this.ui.rematchBanner?.classList.toggle('hidden', !isRematch);
     if (this.ui.btnStartMotion) {
       this.ui.btnStartMotion.textContent =
-        this.motionEnabled && this.poseTracker.enabled
+        this.motionEnabled && this.poseTracker.active
           ? '⚡ 选好啦 · 立即变身出击！'
           : '📷 开启摄像头 · 变身出击';
     }
@@ -1416,7 +1473,7 @@ export class UltramanGame {
       return;
     }
     this._cancelPhotoCountdown();
-    this._clearVictoryBgmTimer();
+    this._clearEndTimers();
     this._hideSkillCallout();
     this._victoryBgmReady = false;
     this.sound.stopBeam();
@@ -1631,7 +1688,7 @@ export class UltramanGame {
 
   _showRestOverlay({ allowPhoto = false } = {}) {
     this._cancelPhotoCountdown();
-    this._clearVictoryBgmTimer();
+    this._clearEndTimers();
     this._hideSkillCallout();
     this._victoryBgmReady = false;
     this.sound.stopBeam();
@@ -1752,7 +1809,7 @@ export class UltramanGame {
       return;
     }
     // If camera is already active (e.g. rematch after choosing a new Ultraman!), launch immediately with 0 delay!
-    if (this.motionEnabled && this.poseTracker.enabled) {
+    if (this.motionEnabled && this.poseTracker.active) {
       this._setMotionUI(true);
       this.startFlow();
       return;
@@ -1806,10 +1863,10 @@ export class UltramanGame {
     this.clashProgress = 0.35;
     this.lastCheerCombo = 0;
     this._lastBeamShoutAt = 0;
-    this._skillCalloutTimer = null;
     this._eyeLaserBlockRewarded = false;
     this._eyeLaserDmgAccum = 0;
     this.skillsLeftInWave = 0;
+    this._clearEndTimers();
     this._cancelPhotoCountdown();
     this.photoStudioMode = 'idle';
     this.poseTracker.setPaused(false);
@@ -2044,21 +2101,27 @@ export class UltramanGame {
   _startNextWave(forcedType = null) {
     this.clashActive = false;
     this.kaiju.setBeamClashPose(false);
+    this.kaiju.cancelActiveAttack();
     this.vfx.updateBeamClash(false, this.kaiju.getMouthWorld(), this.kaiju.getCenterWorld(), this.elapsedTime);
     this.vfx.updateEyeLaser(false, this.kaiju.getEyeOriginWorld(), this.ultraman.position, this.elapsedTime);
 
     const hasSignatureSkill =
       this.kaijuConfig?.id === 'five_king' || this.kaijuConfig?.id === 'gomora_3d';
+    const cycle = hasSignatureSkill
+      ? ['barrage', 'kaiju_skill', 'jump', 'throw']
+      : ['barrage', 'throw', 'jump'];
     let next = forcedType;
     if (!next) {
       if (this.stars >= this.maxStars) {
         next = 'beam_clash';
       } else {
-        const cycle = hasSignatureSkill
-          ? ['barrage', 'kaiju_skill', 'jump', 'throw']
-          : ['barrage', 'throw', 'jump'];
         next = cycle[this.waveIndex % cycle.length];
         this.waveIndex += 1;
+      }
+    } else if (next !== 'beam_clash') {
+      const forcedIdx = cycle.indexOf(next);
+      if (forcedIdx >= 0) {
+        this.waveIndex = forcedIdx + 1;
       }
     }
 
@@ -2079,7 +2142,7 @@ export class UltramanGame {
       this.poseTracker.setBarrageMode(true);
       this.ui.wavePrompt.classList.add('wave-skill');
       if (this.kaijuConfig?.id === 'five_king') {
-        this.waveTimer = 10.5;
+        this.waveTimer = 11.5;
         this.waveSubTimer = 0.85;
         this.skillsLeftInWave = 2;
         this.ui.waveIcon.textContent = '👁️';
@@ -2158,15 +2221,17 @@ export class UltramanGame {
         this._startNextWave();
       }
     } else if (this.waveType === 'kaiju_skill') {
-      this.waveSubTimer -= dt;
+      if (this.kaiju.state === 'idle') {
+        this.waveSubTimer -= dt;
+      }
       if (this.waveSubTimer <= 0 && this.skillsLeftInWave > 0 && this.kaiju.state === 'idle') {
         this.skillsLeftInWave -= 1;
         if (this.kaijuConfig?.id === 'five_king') {
-          this.waveSubTimer = 2.2;
+          this.waveSubTimer = 1.4;
           this.sound.playKaijuRoar();
           this.kaiju.commandEyeLaser();
         } else {
-          this.waveSubTimer = 3.2;
+          this.waveSubTimer = 2.0;
           this.sound.playKaijuRoar();
           this.kaiju.commandOscillatoryWave(3);
         }
@@ -2384,7 +2449,7 @@ export class UltramanGame {
     this._hideSkillCallout();
     this.ui.wavePrompt.classList.add('hidden');
     this.sound.stopBeam();
-    this._clearVictoryBgmTimer();
+    this._clearEndTimers();
     this._victoryBgmReady = false;
     this.bgm.setMode('off');
 
@@ -2397,7 +2462,9 @@ export class UltramanGame {
       this.sound.playExplosion(true);
       this.vfx.spawnExplosion(this.kaiju.getCenterWorld(), 7.8, 0xff7722);
       this.vfx.spawnShockwave(this.kaiju.position, 32, 34, 0x38e8ff, false);
-      setTimeout(() => {
+      this._endVoiceTimer = setTimeout(() => {
+        this._endVoiceTimer = null;
+        if (this.mode !== 'victory') return;
         this.sound.playVictory();
         this.voice.play('victory', true);
       }, 450);
@@ -2413,7 +2480,8 @@ export class UltramanGame {
     }
 
     const delay = victory ? 2100 : 800;
-    setTimeout(() => {
+    this._endOverlayTimer = setTimeout(() => {
+      this._endOverlayTimer = null;
       if (this.mode !== 'victory' && this.mode !== 'defeat') return;
       const rank =
         this.stats.maxCombo >= 20 || this.stats.bouldersSmashed >= 3
@@ -2447,7 +2515,8 @@ export class UltramanGame {
       this.ui.endOverlay.classList.remove('hidden');
 
       if (restDue && (!victory || !this.motionEnabled)) {
-        setTimeout(() => {
+        this._endRestTimer = setTimeout(() => {
+          this._endRestTimer = null;
           if (this.endScreenReady && this._isRestReminderDue() && this.photoStudioMode === 'idle') {
             this._showRestOverlay({ allowPhoto: false });
           }
@@ -2893,7 +2962,7 @@ export class UltramanGame {
       try {
         await navigator.share({
           files: [photo.file],
-          title: '光之小勇士 · 戴拿奥特曼合影',
+          title: `光之小勇士 · ${this.heroConfig.cnName}合影`,
         });
         this.ui.photoStudioStatus.textContent = '✅ 已调起系统分享/相册保存！也可点「重新拍照」再拍一张';
         return;

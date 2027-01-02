@@ -8,6 +8,7 @@ export class Kaiju {
     this.scene = scene;
     this.group = new THREE.Group();
     this.kaijuConfig = initialKaijuConfig;
+    this.loadedKaijuConfig = initialKaijuConfig?.modelPath ? null : initialKaijuConfig;
     this.customGLB = null;
     this._glbCache = new Map();
     this._kaijuLoadSeq = 0;
@@ -70,6 +71,7 @@ export class Kaiju {
         this.group.remove(this.customGLB.wrapper);
         this.customGLB = null;
       }
+      this.loadedKaijuConfig = cfg;
       this.body.visible = true;
       return null;
     }
@@ -80,6 +82,7 @@ export class Kaiju {
         this.group.remove(this.customGLB.wrapper);
       }
       this.customGLB = cached;
+      this.loadedKaijuConfig = cfg;
       if (cached.wrapper.parent !== this.group) {
         this.group.add(cached.wrapper);
       }
@@ -114,12 +117,22 @@ export class Kaiju {
         this.group.remove(this.customGLB.wrapper);
       }
       this.customGLB = loaded;
+      this.loadedKaijuConfig = cfg;
       this.group.add(loaded.wrapper);
       this.body.visible = false;
       return loaded;
     } catch (err) {
-      if (seq === this._kaijuLoadSeq && !this.customGLB) {
-        this.body.visible = true;
+      if (seq === this._kaijuLoadSeq) {
+        if (this.customGLB && this.loadedKaijuConfig) {
+          this.kaijuConfig = this.loadedKaijuConfig;
+          this.applyKaijuTheme(this.kaijuConfig);
+        } else {
+          const fallback = getKaijuById('vulcan_classic');
+          this.kaijuConfig = fallback;
+          this.loadedKaijuConfig = fallback;
+          this.applyKaijuTheme(fallback);
+          this.body.visible = true;
+        }
       }
       throw err;
     }
@@ -647,7 +660,13 @@ export class Kaiju {
     this.stateTimer = 0.9;
     this.fireballsRemaining = count;
     this.fireballInterval = 0;
-    this.telegraphText = '⚠ 熔岩火球来袭！挥拳击碎它！';
+    const id = this.kaijuConfig?.id;
+    this.telegraphText =
+      id === 'five_king'
+        ? '⚠ 五帝王发射魔能光弹！挥拳击碎它！'
+        : id === 'gomora_3d'
+          ? '⚠ 哥莫拉喷射火球来袭！挥拳击碎它！'
+          : '⚠ 熔岩火球来袭！挥拳击碎它！';
     this.telegraphDanger = true;
     return true;
   }
@@ -686,11 +705,30 @@ export class Kaiju {
     return true;
   }
 
+  // Cleanly abort any ongoing attack/windup when switching arcade waves so skills never bleed across waves!
+  cancelActiveAttack() {
+    if (this.state === 'dead' || this.state === 'regen' || this.state === 'stagger') return;
+    if (this.state !== 'idle') {
+      this.state = 'idle';
+      this.stateTimer = 0;
+      this.fireballsRemaining = 0;
+      this.oscillatoryRemaining = 0;
+      this.heldBoulder.visible = false;
+      if (this.skillChargeGroup) this.skillChargeGroup.visible = false;
+    }
+  }
+
   setBeamClashPose(active) {
     if (this.state === 'dead') return;
     if (active) {
       this.state = 'beam_clash';
-      this.telegraphText = '⚡ 怪兽发射熔岩射线对波中！稳住十字压制它！';
+      const id = this.kaijuConfig?.id;
+      this.telegraphText =
+        id === 'five_king'
+          ? '⚡ 五帝王发射毁灭光线对波中！稳住十字压制它！'
+          : id === 'gomora_3d'
+            ? '⚡ 哥莫拉发射超振动射线对波中！稳住十字压制它！'
+            : '⚡ 怪兽发射熔岩射线对波中！稳住十字压制它！';
       this.telegraphDanger = true;
     } else if (this.state === 'beam_clash') {
       this.state = 'idle';
