@@ -184,6 +184,7 @@ export class UpperBodyPoseTracker {
     this.oneHandHighTime = 0;
     this.barrageMode = false;
     this.beamMode = false;
+    this.beamLabel = '必杀光线';
     this.leftPunchCooldown = 0;
     this.rightPunchCooldown = 0;
     this.leftNeedsRetract = false;
@@ -218,6 +219,10 @@ export class UpperBodyPoseTracker {
     if (this.beamMode) {
       this.punchSuppressBeamTimer = 0;
     }
+  }
+
+  setBeamLabel(label) {
+    this.beamLabel = label || '必杀光线';
   }
 
   // Pause MoveNet GPU inference completely during Photo Studio or hidden tabs (camera stream stays live!)
@@ -1184,7 +1189,7 @@ export class UpperBodyPoseTracker {
       : clamp(this.beamHoldTime / requiredHold, 0, 1);
 
     if (beamNow) {
-      this._setBanner('⚡ 索尔捷特光线发射中！', 'beam', 0.25);
+      this._setBanner(`⚡ ${this.beamLabel}发射中！`, 'beam', 0.25);
     } else if (this.state.beamChargeProgress > 0.12) {
       const pct = Math.round(this.state.beamChargeProgress * 100);
       this._setBanner(`⚡ 保持十字 / L 手势蓄力 ${pct}%`, 'charge', 0.22);
